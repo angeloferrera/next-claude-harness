@@ -3,10 +3,33 @@
 # Each check prints its findings on stderr and returns 1 when it finds something.
 
 HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
-if [ -f "$HARNESS_DIR/harness.env" ]; then
-  # shellcheck source=/dev/null
-  . "$HARNESS_DIR/harness.env"
-fi
+
+# load_harness_env <file>: reads KEY='value' lines as plain data. Never sources the file, so a
+# value like $(cmd) is kept as text and nothing in the config is executed when a hook runs.
+load_harness_env() {
+  local line key value
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+    key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+    if [[ $value =~ ^\'(.*)\'$ ]] || [[ $value =~ ^\"(.*)\"$ ]]; then
+      value=${BASH_REMATCH[1]}
+    fi
+    printf -v "$key" '%s' "$value"
+  done < "$1"
+}
+load_harness_env "$HARNESS_DIR/harness.env"
+
+# Harness files Claude may not edit: changing them would change what runs automatically on every
+# write. Hard-coded on purpose, so editing harness.env cannot lift the protection.
+HARNESS_PROTECTED='*/.claude/hooks/*|*/.claude/settings.json|*/.claude/settings.local.json|*/.claude/harness.env|*/.claude/gate.sh|*/.claude/check-diff.sh'
+
+lowercase() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# resolve_path <path>: follows symlinks when possible, otherwise prints the path unchanged.
+resolve_path() {
+  realpath "$1" 2>/dev/null || readlink -f "$1" 2>/dev/null || printf '%s' "$1"
+}
 
 # Reads the hook JSON from stdin and prints tool_input.file_path (empty when absent).
 hook_file_path() {
@@ -46,16 +69,25 @@ has_code_ext() {
 
 is_test_file() { matches_any "$1" "${TEST_PATTERNS:-}"; }
 
-# check_protected <path>: refuses secrets and keys (basename match).
+# check_protected <path>: refuses harness files, secrets and keys. Matching is case-insensitive
+# (macOS and Windows file systems are) and applies to both the given and the symlink-resolved path.
 check_protected() {
-  local base
-  base=$(basename "$1")
-  matches_any "$base" "${PROTECTED_ALLOW:-}" && return 0
-  if matches_any "$base" "${PROTECTED_FILES:-}"; then
-    echo "Editing ${base} is blocked: it may contain secrets (see CLAUDE.md → Security)." >&2
-    echo "Document new variables in .env.example instead and ask the user to set the real value." >&2
-    return 1
-  fi
+  local candidate lower base
+  for candidate in "$1" "$(resolve_path "$1")"; do
+    lower=$(lowercase "$candidate")
+    if matches_any "$lower" "$(lowercase "$HARNESS_PROTECTED")"; then
+      echo "Editing $(basename "$candidate") is blocked: harness files decide what runs on every write." >&2
+      echo "Propose the change to the user and let them apply it by hand." >&2
+      return 1
+    fi
+    base=$(basename "$lower")
+    matches_any "$base" "$(lowercase "${PROTECTED_ALLOW:-}")" && continue
+    if matches_any "$base" "$(lowercase "${PROTECTED_FILES:-}")"; then
+      echo "Editing $(basename "$candidate") is blocked: it may contain secrets (see CLAUDE.md → Security)." >&2
+      echo "Document new variables in .env.example instead and ask the user to set the real value." >&2
+      return 1
+    fi
+  done
   return 0
 }
 

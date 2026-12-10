@@ -57,6 +57,30 @@ expect ".env is blocked" 2 "$(run_hook block-protected.sh "$P/.env")"
 expect ".env.local is blocked" 2 "$(run_hook block-protected.sh "$P/.env.local")"
 expect ".env.example is allowed" 0 "$(run_hook block-protected.sh "$P/.env.example")"
 expect "source file is allowed" 0 "$(run_hook block-protected.sh "$P/src/lib/a.ts")"
+expect ".ENV (upper case) is blocked" 2 "$(run_hook block-protected.sh "$P/.ENV")"
+expect ".Env.Local (mixed case) is blocked" 2 "$(run_hook block-protected.sh "$P/.Env.Local")"
+echo "SECRET=1" > "$P/.env"; ln -s "$P/.env" "$P/notes.txt"
+expect "symlink to .env is blocked" 2 "$(run_hook block-protected.sh "$P/notes.txt")"
+rm -f "$P/notes.txt" "$P/.env"
+expect "hook scripts are protected" 2 "$(run_hook block-protected.sh "$P/.claude/hooks/lint-fix.sh")"
+expect "settings.json is protected" 2 "$(run_hook block-protected.sh "$P/.claude/settings.json")"
+expect "harness.env is protected" 2 "$(run_hook block-protected.sh "$P/.claude/harness.env")"
+expect "gate.sh is protected" 2 "$(run_hook block-protected.sh "$P/.claude/gate.sh")"
+expect "agents stay editable" 0 "$(run_hook block-protected.sh "$P/.claude/agents/builder.md")"
+
+echo "config is data, not code"
+cp "$P/.claude/harness.env" "$WORK/harness.env.bak"
+echo "MAX_LINES='\$(touch $WORK/pwned-source)'" >> "$P/.claude/harness.env"
+perl -pi -e "s#^LINT_FIX_CMD=.*#LINT_FIX_CMD='touch $WORK/pwned-lint'#" "$P/.claude/harness.env"
+echo 'export const x = 1' > "$P/src/lib/x.ts"
+run_hook post-write-checks.sh "$P/src/lib/x.ts" >/dev/null
+run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
+[ ! -e "$WORK/pwned-source" ] && ok "command substitution in harness.env is not executed" || fail "harness.env was executed"
+[ ! -e "$WORK/pwned-lint" ] && ok "non-allowlisted LINT_FIX_CMD is rejected" || fail "LINT_FIX_CMD ran an arbitrary command"
+perl -pi -e "s#^LINT_FIX_CMD=.*#LINT_FIX_CMD='npx eslint --fix; touch $WORK/pwned-chain'#" "$P/.claude/harness.env"
+run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
+[ ! -e "$WORK/pwned-chain" ] && ok "chained command in LINT_FIX_CMD is rejected" || fail "chained LINT_FIX_CMD ran"
+cp "$WORK/harness.env.bak" "$P/.claude/harness.env"
 
 echo "post-write-checks"
 write src/lib/clean.ts <<'EOF'

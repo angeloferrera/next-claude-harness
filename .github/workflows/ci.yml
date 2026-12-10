@@ -12,7 +12,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: ShellCheck
         if: runner.os == 'Linux'
         run: shellcheck -x --severity=error install.sh tests/run.sh template/.claude/*.sh template/.claude/hooks/*.sh

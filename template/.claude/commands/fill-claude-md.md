@@ -24,7 +24,9 @@ allowed-tools: Agent, AskUserQuestion, Read, Write, Edit, Grep, Glob, Bash
    - **Known technical debt:** source files above `MAX_LINES`, with line counts; client components
      that read private variables; Server Actions without an auth check.
    - **harness.env:** check that `GATE`, `GATE_FULL`, `LINT_FIX_CMD`, `CODE_EXTS` and
-     `TEST_PATTERNS` match the project. Run `.claude/gate.sh` once and report the result.
+     `TEST_PATTERNS` match the project. You cannot edit this file (a hook protects it): list the
+     exact lines to change in your report for the user to apply. Run `.claude/gate.sh` once and
+     report the result.
 4. Ask the user (`AskUserQuestion`, at most 4 questions) for what the code cannot tell you:
    product invariants, privacy rules, copy language and tone, open decisions.
 5. Remove the sections that do not apply (for example UI on a backend-only repo) and the template

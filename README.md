@@ -111,7 +111,8 @@ For small changes, just ask Claude: the contract and hooks apply all the same.
 | Check | When | Configure in `harness.env` |
 |---|---|---|
 | Protected files (`.env*`, keys) | before Edit/Write, blocks | `PROTECTED_FILES`, `PROTECTED_ALLOW` |
-| Lint auto-fix | after write, silent | `LINT_FIX_CMD` |
+| Harness files (hooks, settings, `harness.env`, scripts) | before Edit/Write, blocks | not configurable |
+| Lint auto-fix | after write, silent | `LINT_FIX_CMD` (allowlisted words only) |
 | File size (250 / 400 for tests) | after write | `MAX_LINES`, `MAX_TEST_LINES`, `SIZE_EXCLUDE` |
 | Personal data in `console.*` | after write | `LOG_PATTERN`, `PII_FIELDS` |
 | Secrets reaching the browser | after write | `PUBLIC_ENV_SECRET_WORDS`, `PUBLIC_ENV_ALLOW` |
@@ -120,6 +121,21 @@ For small changes, just ask Claude: the contract and hooks apply all the same.
 
 Post-write hooks never undo the write: they exit with code 2 so Claude sees the finding and fixes
 it immediately. Hooks are plain bash; `jq` is recommended (a `sed` fallback is built in).
+
+### Security model
+
+Hooks run automatically, without a permission prompt, so they must not become a way to run code:
+
+- `harness.env` is parsed as `KEY='value'` data, never sourced: `$(…)` in a value stays text.
+- `LINT_FIX_CMD` is never `eval`'d: it is split into words and each word must be a package runner,
+  `eslint`/`biome`/`prettier`, or a flag. Anything else is rejected.
+- Claude cannot edit the hooks, `settings.json`, `harness.env`, `gate.sh` or `check-diff.sh`
+  through Edit/Write (hard-coded, so changing the config cannot lift it). Claude proposes changes;
+  you apply them.
+- Protected-file matching is case-insensitive and follows symlinks.
+
+Edits through the Bash tool (e.g. `sed -i`) are outside hook reach: they go through Claude Code's
+normal permission prompts, so do not blanket-allow write commands on `.claude/`.
 
 ## Requirements
 
