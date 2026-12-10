@@ -143,6 +143,11 @@ is_test_file() { matches_any "$1" "${TEST_PATTERNS:-}"; }
 check_protected() {
   local raw=$1 norm real candidate lower base
   local -a candidates=("$raw")
+  # Newlines and other control characters would split the path in the parsing below: fail closed.
+  if [[ $raw == *[[:cntrl:]]* ]]; then
+    echo "Editing this path is blocked: it contains control characters." >&2
+    return 1
+  fi
   if ! norm=$(lexical_path "$raw"); then
     echo "Editing '$raw' is blocked: the path has segments that cannot be interpreted safely." >&2
     return 1

@@ -80,6 +80,9 @@ expect "'..' back to .env is blocked" 2 "$(run_hook block-protected.sh "$P/src/.
 expect "'./' segments do not hide .env" 2 "$(run_hook block-protected.sh "$P/./.env")"
 expect "segment of dots and spaces fails closed" 2 "$(run_hook block-protected.sh "$P/src/. ./a.ts")"
 expect "'...' segment fails closed" 2 "$(run_hook block-protected.sh "$P/.../a.ts")"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; check_protected \"\$(printf 'src/a\n/../../.claude/hooks/x.sh')\" 2>/dev/null; echo \$?")
+[ "$out" = "1" ] && ok "path with a newline fails closed" || fail "newline path not blocked"
+expect "path with a tab (JSON-escaped) fails closed" 2 "$(run_hook block-protected.sh "$P/src/a\\t/x.ts")"
 expect "plain nested source file is allowed" 0 "$(run_hook block-protected.sh "$P/src/lib/../app/page.tsx")"
 
 echo "windows paths and line endings (simulated with OSTYPE=msys)"
