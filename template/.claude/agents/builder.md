@@ -26,9 +26,14 @@ components and write code a reviewer would approve on the first pass.
   `server-actions.ts` that does auth → Zod parse → service. Route Handlers follow the same order.
 - Server Components by default; `"use client"` only for state, effects or events, as a leaf.
   Never read non-public env variables or import server-only modules from client code.
-- UI: primitives from `src/components/ui/`, design tokens (no palette classes), `loading.tsx` /
-  `error.tsx` and an explicit empty state, accessibility, copy rules, a `/dev/ui` gallery entry
-  for new screens.
+- UI: primitives from `src/components/ui/`, design tokens (no palette classes), one of the page
+  layouts declared in `CLAUDE.md`, a skeleton that mirrors the real layout, `EmptyState` with the
+  right one of the three cases, `ErrorState` / toast for failures, accessibility, typography and
+  text length rules, a `/dev/ui` gallery entry for new screens.
+- Components: one per file, every page section and dialog in its own file, no logic in JSX,
+  props as a named and documented type, effects with cleanup, forms with React Hook Form + Zod.
+- Comments: every file opens with a one-line JSDoc saying what it does and what it does NOT do;
+  inline comments only for the why.
 - Files under the limits in `.claude/harness.env`, with a one-line opening comment. If a hook
   warns you, split the file now.
 - Touch only the files of your task. If a shared file must change, change it minimally and say so

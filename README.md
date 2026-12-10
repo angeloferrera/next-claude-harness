@@ -107,8 +107,10 @@ end to end. This harness follows a few principles that hold up on real projects:
    (CLAUDE.md, agents, commands, pr-check) calls `.claude/gate.sh`.
 4. **Plan, build, review: with roles.** A builder implements, independent reviewers check
    architecture, security, UX and performance in parallel, the orchestrator fixes and re-verifies.
-5. **Progressive disclosure.** `CLAUDE.md` stays short; specs, plans and deep docs are linked from a
-   documentation index with "when to read it".
+5. **Declared up front, detailed where it matters.** Components, comments, skeletons, empty states,
+   forms, typography and layouts are spelled out with rules, examples and anti-patterns, so Claude
+   does not improvise them. Area specs, plans and deep docs are linked from a documentation index
+   with "when to read it".
 6. **Honest reports.** Every agent ends with what is done, what is deferred, and what is not verified.
 
 ## What gets installed
@@ -125,9 +127,11 @@ AGENTS.md                     short brief for any coding agent
     lib.sh                    shared checks
     block-protected.sh        PreToolUse: refuses edits to .env*, keys, certificates
     lint-fix.sh               PostToolUse: eslint --fix (or biome) on the written file
-    post-write-checks.sh      PostToolUse: size, PII in logs, client secrets, leftovers, colors
+    post-write-checks.sh      PostToolUse: size, opening comment, PII in logs, client secrets,
+                              leftovers, colors
   agents/
     builder.md                implements one plan task with TDD
+    simplifier.md             splits big files, extracts duplication, removes dead code
     architect-reviewer.md     layers, Server/Client boundary, contracts, cleanliness, tests
     security-reviewer.md      auth on actions/handlers, IDOR, secrets, PII, injection, abuse
     ux-reviewer.md            design system, states, a11y, typography, text length, copy
@@ -157,9 +161,18 @@ exist, it writes `CLAUDE.md.harness-new` next to them for you to merge.
 | Product invariants | The rules only you know: fill them in (BLOCKING) |
 | Security | Auth everywhere, Zod, secrets, logs, output, abuse, production actions (BLOCKING) |
 | Data and migrations | Forward-only migrations, constraints, validated JSON columns |
-| UI and design system | Primitives, tokens, three states, accessibility, interaction |
-| Typography and text length | Type scale, minimum sizes, reading width, paragraph and label length |
-| Code style and cleanliness | File and function limits, opening comments, naming, no dead code or leftovers |
+| UI and design system | shadcn/ui + lucide + sonner defaults, pure `ui/` primitives, tokens, shared patterns, accessibility |
+| Page layouts | List, detail, settings and form shapes with header structure and max widths |
+| Skeletons (MANDATORY) | 7 rules, anti-patterns and a reference component: mirror the real layout and dimensions |
+| Empty states (MANDATORY) | Three cases with three copies (no data, no results, no permission), placement, reference code |
+| Feedback and errors | Toasts, field errors, confirm dialogs, no raw errors shown |
+| Typography and icons | Class table for every text role, fonts, input size on mobile, icon sizes |
+| Text length | Reading width, paragraph length, title, label and message length, truncation |
+| Copy and i18n | Tone, terms, every string in every locale file |
+| Components (ENFORCED) | 80–150 lines (250 max), one per file, sections and dialogs split, no logic in JSX, props drilling ≤ 2, splitting example |
+| Comments (ENFORCED) | Opening JSDoc on every file (what it does and does NOT), documented props types, JSDoc on non-obvious exports, why-only inline comments |
+| React patterns | Server vs client, React Hook Form + Zod with a shared schema, effects with cleanup, state placement, request dedup, permission gating as UX only |
+| Code style and cleanliness | Function limits, naming, import order, errors, dates and timezones, no dead code or leftovers |
 | Performance | No waterfalls, no N+1, small client bundles, Core Web Vitals targets |
 | Tests | TDD, table tests, in-memory repositories, actions tested for bad input and bad callers |
 | Final checklist | What must be true before saying "done" (BLOCKING) |
@@ -175,7 +188,7 @@ exist, it writes `CLAUDE.md.harness-new` next to them for you to merge.
 /build-feature invite-teammates
    → pre-flight gate
    → builder per task (parallel when files are disjoint) → gate after each
-   → simplification pass
+   → simplifier (split, dedupe, remove dead code) → gate
    → architect + security (+ ux, + performance) reviewers in parallel
    → fix CRITICAL/HIGH → re-check → pr-check → report
 ```
@@ -190,6 +203,7 @@ For small changes, just ask Claude: the contract and hooks apply all the same.
 | Harness files (hooks, settings, `harness.env`, scripts) | before Edit/Write, blocks | not configurable |
 | Lint auto-fix | after write, silent | `LINT_FIX_CMD` (fixed presets only) |
 | File size (250 / 400 for tests) | after write | `MAX_LINES`, `MAX_TEST_LINES`, `SIZE_EXCLUDE` |
+| Opening comment on every source file | after write | `HEADER_COMMENT_CHECK`, `HEADER_COMMENT_EXCLUDE` |
 | Personal data in `console.*` | after write | `LOG_PATTERN`, `PII_FIELDS` |
 | Secrets reaching the browser | after write | `PUBLIC_ENV_SECRET_WORDS`, `PUBLIC_ENV_ALLOW` |
 | Leftovers (`console.log`, `any`, bare `@ts-ignore`) | after write | `CLEANLINESS_CHECK` |
@@ -225,8 +239,9 @@ normal permission prompts, so do not blanket-allow write commands on `.claude/`.
 ## Customizing
 
 - **Limits and patterns:** edit `.claude/harness.env`.
-- **Rules:** edit `CLAUDE.md`. Keep it under ~300 lines; move detail into `docs/` and link it from
-  the documentation index.
+- **Rules:** edit `CLAUDE.md`. Replace the defaults (shadcn/ui, lucide, sonner, class tables, page
+  widths) with your own and delete sections that do not apply. Long reference material
+  (architecture deep dives, runbooks) goes in `docs/`, linked from the documentation index.
 - **Agents:** add a domain reviewer (e.g. `content-reviewer.md`) and list it in the Agent team table.
 - **Turn a check off:** set its flag to `0` in `harness.env`, or remove the hook from `settings.json`.
 

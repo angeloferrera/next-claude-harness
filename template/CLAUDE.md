@@ -143,61 +143,276 @@ Write them as facts, with the reason. Examples of the kind of thing that belongs
 
 ## UI and design system
 
-- Use the primitives in `src/components/ui/` before writing new markup. If one is missing, add it
-  there (no domain logic) and show it in the `/dev/ui` gallery with sample data.
-- Design tokens only (TODO: where the Tailwind theme / CSS variables live). No palette classes like
-  `bg-red-500`, no arbitrary colors, shadows or radii (a hook warns).
-- Every data view has three explicit states: **loading** (skeleton with the content's shape),
-  **empty** (what it means and the next action), **error** (what happened and how to retry).
+Default kit: **shadcn/ui** on Radix primitives in `src/components/ui/`, **lucide-react** icons,
+**sonner** toasts, **React Hook Form + Zod** forms. TODO: replace any of these you do not use.
+
+- **`src/components/ui/` is pure UI.** Never add domain logic, data fetching or permission checks
+  there. Compose primitives in feature components. If a primitive is missing, add it there and
+  show it in the `/dev/ui` gallery with sample data.
+- **Design tokens only** (TODO: where the Tailwind theme / CSS variables live). No palette classes
+  like `bg-red-500`, no arbitrary values for colors, shadows or radii (a hook warns).
+- **Shared UI patterns are components**, never re-implemented inline: `PageHeader`, `EmptyState`,
+  `ErrorState`, `ConfirmDialog`, `SettingsRow` (TODO: real names and paths once they exist).
 - Accessibility: a label on every field, visible focus, contrast ≥ 4.5:1 for text and ≥ 3:1 for
-  controls, real table headers, no information conveyed by color alone.
-- Responsive: usable at 375px wide; TODO which areas must be fully usable on mobile.
-- Interaction: one primary action per screen; destructive actions ask for confirmation and say what
-  will be lost; forms validate on submit with the message next to the field; submit buttons show a
-  pending state and cannot be clicked twice; nothing important hidden behind hover only.
+  controls, real table headers, `autoComplete` set on every form input, no information conveyed by
+  color alone, every icon-only button has an `aria-label`.
+- Responsive and mobile-first: usable at 375px wide; TODO which areas must be fully usable on mobile.
+
+### Page layouts
+
+Every page follows one of these shapes (TODO: adjust widths and names to the project):
+
+| Page type | Shape | Max width |
+|---|---|---|
+| List / CRUD | `PageHeader` (title + one-line description + primary action on the right) → toolbar (search, filters) → table or cards → pagination | `max-w-6xl` |
+| Detail | header with title, status and actions → sections stacked vertically | `max-w-4xl` |
+| Settings | flat rows (`label` + description on the left, control on the right) separated by `border-b`, no card wrappers, save action in the header | `max-w-3xl` |
+| Form / wizard | one column, steps visible, primary action bottom-right | `max-w-xl` |
+
+### Loading: skeletons (MANDATORY)
+
+Skeletons anticipate the real UI; they are not generic placeholders.
+
+1. **Mirror the real layout.** A page with header + sidebar + content gets a skeleton with header +
+   sidebar + content. Three full-width bars are only acceptable for plain table rows.
+2. **Match real dimensions.** If the real element is `h-9 w-32`, the placeholder is `h-9 w-32`.
+3. **Reuse the same wrappers and classes** (border, padding, grid, flex direction): copy the layout
+   shell of the real component and replace text and controls with `<Skeleton>`.
+4. **Separate file** (`<feature>-skeleton.tsx`, next to the component) when it exceeds ~30 lines or
+   has several regions. Route segments use it in `loading.tsx` or as the `Suspense` fallback.
+5. **Reset on key change.** When a route param changes in a client view, show the skeleton again
+   instead of flashing the previous record.
+6. **Use the `<Skeleton>` primitive**, never a hand-rolled animated div.
+7. **No skeleton for instant operations** (< 200ms perceived): only when network or I/O is involved.
+   Buttons show a spinner (`Loader2`) and are disabled while pending.
+
+Anti-patterns: one `h-screen` skeleton for the whole page; a centered skeleton for a left-aligned
+layout; skeleton and empty state visible together.
+
+```tsx
+/** Skeleton for the project list: header + toolbar + rows. Mirrors ProjectList. */
+import { Skeleton } from "@/components/ui/skeleton";
+
+const ROWS = Array.from({ length: 6 });
+
+export function ProjectListSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-9 w-32" />
+      </div>
+      <Skeleton className="h-9 w-72" />
+      <div className="divide-y rounded-lg border">
+        {ROWS.map((_, i) => (
+          <div key={i} className="flex h-12 items-center gap-3 px-4">
+            <Skeleton className="size-6 rounded-full" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton className="h-4 w-20" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+```
+
+### Empty states (MANDATORY)
+
+1. **Always the shared `EmptyState`** (`{ icon, title, description, action? }`), never a bare
+   `<p>No data</p>`.
+2. **Three cases, three copies:**
+   - **No data yet:** what will appear here + primary action ("Create your first project").
+   - **No results:** "No results for '{query}'" + secondary action "Clear filters".
+   - **No permission:** what is missing and who can grant it, no action.
+3. **Hide the action when the user may not perform it.**
+4. **Render it where the data would be**, below the toolbar, so search and filters stay usable.
+5. **Never during loading** (skeleton first) and **never for errors** (a failed request shows
+   `ErrorState` with the cause and a retry action; route errors land in `error.tsx`).
+
+```tsx
+<EmptyState
+  icon={FolderOpen}
+  title="No projects yet"
+  description="Projects group your tasks and files. Create one to get started."
+  action={canCreate ? <Button size="sm" onClick={openCreate}><Plus className="size-4" /> New project</Button> : undefined}
+/>
+```
+
+### Feedback and errors
+
+- Success and failure of user actions: one toast (`toast.success` / `toast.error`), one sentence.
+- Form errors next to the field (`FormMessage`), plus a form-level message for server errors.
+- Destructive actions go through `ConfirmDialog`, which names the object and what will be lost.
+- Never show raw error messages, stack traces or ids to users.
 
 ### Typography
 
-- Type scale from the theme only (TODO: list the steps, e.g. `text-xs` … `text-3xl`). No arbitrary
-  font sizes, at most 2 font families and 3 weights.
-- Body text at least 16px on mobile, line height 1.5 for paragraphs, 1.1–1.25 for headings.
-- One `h1` per page; heading levels never skip.
-- Numbers in tables use tabular figures (`tabular-nums`) and align right.
+Defaults for a dense application UI (TODO: adjust to the brand):
+
+| Element | Classes |
+|---|---|
+| Page title (`h1`, one per page) | `text-2xl font-semibold tracking-tight` |
+| Section title (`h2`) | `text-lg font-semibold` |
+| Group label | `text-xs font-medium uppercase tracking-wide text-muted-foreground` |
+| Body | `text-sm`; long-form reading content `text-base leading-relaxed` |
+| Field label | `text-sm font-medium` |
+| Helper / secondary text | `text-sm text-muted-foreground` |
+| Numbers in tables | `tabular-nums text-right` |
+
+- Fonts through `next/font` only, at most 2 families and 3 weights. No arbitrary sizes (`text-[13px]`).
+- Form inputs are at least 16px on mobile (`text-base md:text-sm`) to avoid zoom on focus.
+- Heading levels never skip.
+
+### Icons
+
+lucide-react only. Sizes: inline and buttons `size-4`, navigation `size-4`, empty states `size-8`
+inside a `size-16 rounded-2xl bg-muted` container. Decorative icons are `aria-hidden`.
 
 ### Text length
 
-- Reading width at most ~70 characters (`max-w-prose` or equivalent).
-- Paragraphs at most 3–4 lines in the UI; longer explanations go behind "Learn more" or in docs.
-- Headings under ~60 characters, button labels 1–3 words starting with a verb, toast and error
-  messages one sentence (what happened + what to do).
-- Long user content is truncated with an ellipsis and its full value available (tooltip, detail
-  view). Layouts are tested with the longest realistic string, not the sample one.
+- Reading width at most ~70 characters (`max-w-prose`).
+- UI paragraphs at most 3–4 lines; longer explanations go behind "Learn more" or in docs.
+- Page titles under ~60 characters; descriptions one sentence; button labels 1–3 words starting with
+  a verb; toasts and errors one sentence (what happened + what to do).
+- Long user content is truncated (`truncate` / `line-clamp-*`) with the full value available in a
+  tooltip or detail view. Test layouts with the longest realistic string, not the sample one.
 
-### Copy
+### Copy and i18n
 
-TODO: language, tone, form of address, terms to use and to avoid. Short sentences, no jargon, no
-internal ids shown to users.
+- TODO: language, tone, form of address, terms to use and to avoid. Short sentences, no jargon, no
+  internal ids shown to users.
+- TODO if the app is translated: every user-facing string goes through the i18n library and is
+  added to every locale file in the same change. No hard-coded strings in JSX.
+
+## Components (ENFORCED)
+
+### Size and splitting
+
+- **Target 80–150 lines per file, hard limit 250** (tests 400; `components/ui/` and generated files
+  excluded). A hook warns above the limit: split immediately, do not postpone.
+- **One component per file**, named after the file (`invite-member-dialog.tsx` →
+  `InviteMemberDialog`). Small private sub-components used only there may stay in the same file.
+- **A page composes sections.** Each section of a page and **every dialog** lives in its own file in
+  the same folder.
+- **JSX stays declarative.** No business logic in JSX: derive values above the `return`, move logic
+  into a hook (`use-<thing>.ts`) or a pure function in `src/lib/`.
+- **Props drilling at most 2 levels**: beyond that use composition (`children`, slots) or context.
+- **More than ~7 props or several boolean flags** means the component does too much: split it or
+  use variants.
+- Logic shared by two components goes to `src/lib/` or a shared hook, never copied.
+
+```
+src/app/(app)/settings/profile/
+├── page.tsx                      # loads data, composes the sections
+├── loading.tsx                   # ProfileSkeleton
+├── account-section.tsx           # read-only account info
+├── change-password-section.tsx   # password form
+├── two-factor-section.tsx        # 2FA status + enable/disable
+├── enable-two-factor-dialog.tsx  # multi-step setup dialog
+└── disable-two-factor-dialog.tsx # confirmation dialog
+```
+
+### Comments (ENFORCED)
+
+1. **Every source file starts with a one-line JSDoc** saying what the file does and what it does
+   NOT do. It may sit above or below a `"use client"` / `"use server"` directive. A hook warns when
+   it is missing.
+
+   ```tsx
+   /** Invite member dialog: validates emails and sends invites. Does NOT manage roles. */
+   ```
+
+2. **Props of exported components are a named type** (`type InviteMemberDialogProps`) with a short
+   JSDoc on any prop whose meaning is not obvious from its name and type:
+
+   ```tsx
+   type InviteMemberDialogProps = {
+     /** Team the invites are sent for. */
+     teamId: string;
+     /** Called after at least one invite was sent; receives how many. */
+     onInvited?: (count: number) => void;
+   };
+   ```
+
+3. **Exported functions and hooks with non-obvious behavior** get a JSDoc: what they return, when
+   they throw or return an error, side effects.
+4. **Inline comments explain why**, never what: a business rule, a workaround with its link, a
+   constraint that is not visible in the code. A comment that restates the code is deleted.
+5. **No commented-out code** and no `TODO` without a reason and a plan reference.
+
+## React patterns
+
+### Server and client
+
+- Server Components fetch data and pass it as props; client components receive data, they do not
+  re-fetch what the server already has.
+- `"use client"` only in files that use state, effects, event handlers or browser APIs, as leaves.
+
+### Forms
+
+React Hook Form + Zod, one schema shared by the client form and the Server Action:
+
+```tsx
+const form = useForm<ProjectInput>({ resolver: zodResolver(projectSchema), defaultValues: { name: "" } });
+
+<Form {...form}>
+  <form onSubmit={form.handleSubmit(onSubmit)}>
+    <FormField control={form.control} name="name" render={({ field }) => (
+      <FormItem>
+        <FormLabel>Name</FormLabel>
+        <FormControl><Input autoComplete="off" {...field} /></FormControl>
+        <FormMessage />
+      </FormItem>
+    )} />
+    <Button type="submit" disabled={form.formState.isSubmitting}>Create</Button>
+  </form>
+</Form>
+```
+
+The Server Action parses the same schema again: client validation is UX, server validation is security.
+
+### Hooks, effects and state
+
+- **Effects are a last resort.** Derive values during render; fetch on the server; handle events in
+  handlers. Use an effect only to sync with something outside React.
+- **Every effect that starts async work cleans up**: a `cancelled` flag or an `AbortController`,
+  plus cleared timers, intervals and listeners. No state updates after unmount.
+- **Stable dependencies**: destructure what you use (`const { setValue } = form`) instead of
+  depending on the whole object; never silence `react-hooks/exhaustive-deps` without a reason.
+- **Async handlers** are named functions called as `void handleSubmit()`, not inline async lambdas.
+- **State lives as low as possible**; lift it only when two siblings need it. URL state (filters,
+  tabs, pagination) lives in search params so it survives reloads and can be shared.
+- **A read hook used by several components** dedupes its requests (shared cache or a single
+  provider): the same GET must not fire twice for one screen.
+
+### Permissions in the UI
+
+Hide or disable controls the user may not use, through one helper (TODO: e.g.
+`can(user, "create", "project")`). This is UX only: the server action or handler always enforces
+authorization again.
 
 ## Code style
 
-- **One file, one responsibility.** Aim for 80–150 lines; the hard limit is in
-  `.claude/harness.env` (a hook warns above it). Functions under 50 lines, nesting at most 3
-  levels (use early returns). Dialogs and page sections go in their own files.
-- **Every source file starts with a one-line comment** saying what it does and what it does not,
-  after any `"use client"` / `"use server"` directive:
-  `/** Computes a user's plan. Does not aggregate team plans. */`
-- Comments explain why, not what. No comment restates the code; exported functions with
-  non-obvious behavior get a short JSDoc (inputs, result, failure cases).
+- **Functions under 50 lines, nesting at most 3 levels** (use early returns).
 - Domain terms come from the glossary (TODO: path, e.g. `src/lib/glossary.ts`). One concept, one name.
 - Names: components `PascalCase`, functions and variables `camelCase`, constants `UPPER_SNAKE`,
-  files `kebab-case`. Booleans read as questions (`isOpen`, `hasAccess`).
-- Prefer immutable data: return new objects, do not mutate arguments.
+  files `kebab-case`, hooks `useThing` in `use-thing.ts`. Booleans read as questions (`isOpen`,
+  `hasAccess`). Event props `onThing`, handlers `handleThing`.
+- **Import order:** React → Next → third-party → `@/lib` → `@/components` → relative → types.
+  Use the `@/` alias, never long `../../..` chains.
+- Prefer immutable data: return new objects, do not mutate arguments or props.
+- Errors: domain functions return typed results or throw typed errors; entry points translate them
+  into user messages. Never swallow an error silently.
+- **Dates:** store and send timestamps as ISO strings in UTC; calendar days (due dates, birthdays)
+  as `yyyy-MM-dd` without timezone. Format only through the shared helpers (TODO: path), never
+  `new Date(iso)` piped into ad-hoc formatting, never `toLocaleDateString()` in components.
 
 ### Cleanliness
 
 - No dead code, unused exports, unused dependencies or commented-out code: delete it, git keeps it.
-- No `console.log` left behind, no `any`, no `@ts-ignore` / `eslint-disable` without a comment
-  saying why.
+- No `console.log` left behind, no `any`, no `@ts-ignore` / `eslint-disable` without
+  `-- reason` (a hook warns).
 - No `TODO` without a reason and an owner or a plan reference.
 - Leave the files you touch at least as clean as you found them; do not reformat unrelated code
   in the same change.
@@ -234,11 +449,16 @@ Before saying "done":
    Zod at boundaries, no duplication.
 3. **Security:** auth in every new page, action and handler; no secrets in client code; no
    personal data in logs; sensitive responses not cached.
-4. **UI:** design system primitives and tokens, three states, accessibility, typography and text
-   length rules, gallery entry, copy.
-5. **Performance:** no waterfalls, no N+1, small client leaves.
-6. **Files:** under the line limits, opening comment present, nothing dead or commented out.
-7. **Honest report:** what is done, what was deferred and why, what is not verified.
+4. **Pattern consistency:** the page uses one of the declared layouts; same loading (skeleton,
+   button spinner), empty (`EmptyState`, three cases), error (`ErrorState`, toast) and permission
+   patterns as the rest of the app; same import order and error handling.
+5. **UI:** design system primitives and tokens, accessibility, typography and text length rules,
+   gallery entry, copy (and every locale file, if translated).
+6. **Components:** one per file, sections and dialogs split, no logic in JSX, props typed and
+   documented, effects cleaned up.
+7. **Performance:** no waterfalls, no N+1, no duplicate requests, small client leaves.
+8. **Files:** under the line limits, opening JSDoc present, nothing dead or commented out.
+9. **Honest report:** what is done, what was deferred and why, what is not verified.
 
 ## Way of working
 
@@ -258,12 +478,13 @@ For non-trivial work (more than two files or a new route) use the role-based flo
 | Agent | Role |
 |---|---|
 | `builder` | Implements one `{{TASK_PREFIX}}-NNN` task in TDD, following this file |
+| `simplifier` | Splits oversized files, extracts duplication, removes dead code, flattens nesting |
 | `architect-reviewer` | Layers, Server/Client boundary, contracts, duplication, cleanliness, tests |
 | `security-reviewer` | Auth on actions and handlers, input, secrets, personal data, invariants |
 | `ux-reviewer` | Design system, states, accessibility, typography, text length, copy (UI work) |
 | `performance-reviewer` | Data fetching, queries, bundle, rendering, Core Web Vitals |
 
-Order: builder → simplification pass → reviewers in parallel (UX only for UI work, performance for
+Order: builder → `simplifier` → reviewers in parallel (UX only for UI work, performance for
 data fetching, queries or new pages) → fix every CRITICAL and HIGH → re-run the reviewer that found
 a CRITICAL → gate. `/new-feature` writes the plan, `/build-feature` executes it, the `pr-check`
 skill runs the final checklist.

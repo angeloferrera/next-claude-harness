@@ -22,6 +22,7 @@ while IFS= read -r f; do
   check_pii_logs "$PWD/$f" || status=1
   check_client_secrets "$PWD/$f" || status=1
   check_cleanliness "$PWD/$f" || status=1
+  check_header_comment "$PWD/$f" || status=1
   check_tailwind_colors "$PWD/$f" || status=1
   matches_any "$f" "${FULL_GATE_TRIGGERS:-}" && needs_full=1
   if has_code_ext "$f" && grep -qE "^[[:space:]]*['\"]use server['\"]" "$f"; then

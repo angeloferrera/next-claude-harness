@@ -21,8 +21,8 @@ Plan: **$ARGUMENTS**
 - Give each task to a `builder` agent with a complete brief: task text, acceptance criteria, the
   exclusive list of files it owns, the spec to read, the report format. Remind it: no git commands.
 - After each task: `.claude/gate.sh`. Red → fix before moving on.
-- Simplification pass on the changed files: remove duplication, dead code and needless
-  abstraction without changing behavior. Gate again.
+- Run the `simplifier` agent on the changed files: split oversized files, extract duplication,
+  remove dead code, without changing behavior. Gate again.
 
 ## 2. Review
 

@@ -50,7 +50,9 @@ perl -pi -e "s/^GATE=.*/GATE='true'/; s/^GATE_FULL=.*/GATE_FULL='true'/; s/^LINT
 export CLAUDE_PROJECT_DIR="$P"
 H="$P/.claude/hooks"
 run_hook() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$2" | bash "$H/$1" >/dev/null 2>&1; echo $?; }
-write() { mkdir -p "$(dirname "$P/$1")"; cat > "$P/$1"; }
+write_raw() { mkdir -p "$(dirname "$P/$1")"; cat > "$P/$1"; }
+# write adds an opening comment, so each test exercises only the check it names.
+write() { mkdir -p "$(dirname "$P/$1")"; { echo "/** Test fixture. */"; cat; } > "$P/$1"; }
 
 echo "block-protected"
 expect ".env is blocked" 2 "$(run_hook block-protected.sh "$P/.env")"
@@ -138,6 +140,18 @@ printf '// eslint-disable-next-line no-await-in-loop -- sequential by design\nco
 expect "suppression with a reason passes" 0 "$(run_hook post-write-checks.sh "$P/src/lib/ign-ok.ts")"
 echo 'const company = 1' | write src/lib/company.ts
 expect "words containing 'any' pass" 0 "$(run_hook post-write-checks.sh "$P/src/lib/company.ts")"
+
+echo "opening comment"
+echo 'export const a = 1' | write_raw src/lib/nohead.ts
+expect "file without opening comment is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/nohead.ts")"
+printf '"use client";\n\n/** Counter button. Does NOT persist. */\nexport const C = () => null\n' | write_raw src/app/after-directive.tsx
+expect "comment after \"use client\" passes" 0 "$(run_hook post-write-checks.sh "$P/src/app/after-directive.tsx")"
+printf '// Route handler for exports. Does NOT stream.\nexport const GET = () => null\n' | write_raw src/app/api/route.ts
+expect "line comment as opener passes" 0 "$(run_hook post-write-checks.sh "$P/src/app/api/route.ts")"
+echo 'export default {}' | write_raw next.config.mjs
+expect "config files are exempt" 0 "$(run_hook post-write-checks.sh "$P/next.config.mjs")"
+echo 'test("x", () => {})' | write_raw src/lib/a.test.ts
+expect "test files are exempt" 0 "$(run_hook post-write-checks.sh "$P/src/lib/a.test.ts")"
 
 echo "input without jq-friendly shape"
 expect "missing file_path is ignored" 0 "$(echo '{"tool_input":{}}' | bash "$H/post-write-checks.sh" >/dev/null 2>&1; echo $?)"

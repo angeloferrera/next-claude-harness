@@ -27,7 +27,11 @@ Be strict and concrete: every finding has file, line, problem, why it matters an
 6. **Domain:** rules are deterministic and explainable; product invariants hold.
 7. **Migrations:** constraints, delete behavior, database types and migration tests updated.
 8. **Duplication and names:** repeated logic, one concept with two names, terms outside the glossary.
-9. **Files:** line limits, one responsibility, opening comment, functions < 50 lines, nesting ≤ 3.
+9. **Components:** one per file; sections and dialogs split; no business logic in JSX; props
+   drilling ≤ 2 levels; props as a named, documented type; effects cleaned up and with honest
+   dependencies; no duplicate requests from hooks mounted in several places.
+   **Files:** line limits, one responsibility, opening JSDoc, functions < 50 lines, nesting ≤ 3,
+   import order, `@/` alias.
    **Cleanliness:** no dead code, unused exports or dependencies, commented-out code, leftover
    `console.log`, `any`, unexplained `@ts-ignore` / `eslint-disable`, `TODO` without a reason;
    comments explain why, not what.

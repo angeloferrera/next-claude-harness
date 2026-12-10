@@ -7,7 +7,8 @@ HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
 # Keys load_harness_env accepts. Anything else (PATH, IFS, NODE_OPTIONS, BASH_ENV…) is ignored.
 HARNESS_KEYS=' GATE GATE_FULL FULL_GATE_TRIGGERS CODE_EXTS TEST_PATTERNS LINT_FIX_CMD MAX_LINES
   MAX_TEST_LINES SIZE_EXCLUDE LOG_PATTERN PII_FIELDS PUBLIC_ENV_SECRET_WORDS PUBLIC_ENV_ALLOW
-  PROTECTED_FILES PROTECTED_ALLOW CLEANLINESS_CHECK TAILWIND_COLOR_CHECK TAILWIND_COLOR_FILES '
+  PROTECTED_FILES PROTECTED_ALLOW CLEANLINESS_CHECK TAILWIND_COLOR_CHECK TAILWIND_COLOR_FILES
+  HEADER_COMMENT_CHECK HEADER_COMMENT_EXCLUDE '
 
 # load_harness_env <file>: reads KEY='value' lines as plain data. Never sources the file, so a
 # value like $(cmd) is kept as text and nothing in the config is executed when a hook runs.
@@ -143,6 +144,25 @@ check_cleanliness() {
     echo "Cleanliness issues in $(basename "$file"):" >&2
     echo "$hits" >&2
     echo "Remove console.log and any; justify suppressions with '-- reason' (CLAUDE.md → Cleanliness)." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_header_comment <path>: every source file opens with a comment saying what it does
+# (HEADER_COMMENT_CHECK=1). Directives ("use client", "use server") and a shebang may come first.
+check_header_comment() {
+  local file=$1 first
+  [ "${HEADER_COMMENT_CHECK:-1}" = "1" ] || return 0
+  [ -f "$file" ] && has_code_ext "$file" || return 0
+  is_test_file "$file" && return 0
+  matches_any "$file" "${SIZE_EXCLUDE:-}|${HEADER_COMMENT_EXCLUDE:-}" && return 0
+  first=$(grep -vE "^[[:space:]]*$|^#!|^[[:space:]]*['\"]use (client|server)['\"];?[[:space:]]*$" "$file" | head -n 1)
+  [ -z "$first" ] && return 0
+  if ! [[ $first =~ ^[[:space:]]*(/\*|//) ]]; then
+    echo "$(basename "$file") has no opening comment (CLAUDE.md → Components → Comments)." >&2
+    echo "Start it with one line saying what it does and what it does NOT do, e.g.:" >&2
+    echo "/** Invite member dialog: validates emails and sends invites. Does NOT manage roles. */" >&2
     return 1
   fi
   return 0

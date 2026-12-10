@@ -15,19 +15,23 @@ spec in `docs/specs/`. Think like the people who will use this screen every day.
 2. **Design system:** only primitives from `src/components/ui/` and theme tokens; no Tailwind
    palette classes, arbitrary values for colors, shadows or radii; spacing consistent with
    neighboring pages; new screens present in the `/dev/ui` gallery.
-3. **States:** `loading.tsx` / Suspense fallback with a skeleton of the same shape, empty state
-   that explains and offers the next action, `error.tsx` with cause and a way to retry, pending
-   state on form submits, no layout shift.
-4. **Accessibility:** labels, visible focus, contrast, table headers, correct `aria-*`, nothing
+3. **Layout:** the page follows one of the layouts declared in `CLAUDE.md` (list, detail,
+   settings, form) with its max width and header shape.
+4. **States:** skeleton that mirrors the real layout and dimensions (not generic bars), reset on
+   route param change; `EmptyState` with the correct case (no data / no results / no permission)
+   and copy, placed where the data would be, action hidden without permission; `ErrorState` or
+   `error.tsx` with cause and retry, never confused with empty; spinner and disabled button while
+   pending; no layout shift.
+5. **Accessibility:** labels, visible focus, contrast, table headers, correct `aria-*`, nothing
    conveyed by color alone.
-5. **Typography:** theme type scale only, no arbitrary sizes; body ≥ 16px on mobile; one `h1`,
+6. **Typography:** the type roles declared in `CLAUDE.md`, no arbitrary sizes; inputs ≥ 16px on mobile; one `h1`,
    no skipped heading levels; tabular figures for numbers in tables.
-6. **Text length:** reading width ≤ ~70 characters; UI paragraphs ≤ 3–4 lines; headings short;
+7. **Text length:** reading width ≤ ~70 characters; UI paragraphs ≤ 3–4 lines; headings short;
    button labels 1–3 words starting with a verb; messages say what happened and what to do;
    layouts hold with the longest realistic string.
-7. **Interaction:** pending state on submit, no double submit, confirmation on destructive
+8. **Interaction:** pending state on submit, no double submit, confirmation on destructive
    actions, validation messages next to the field, nothing reachable only on hover.
-8. **Copy:** the project's language and tone, short sentences, glossary terms, no technical jargon
+9. **Copy:** the project's language and tone, short sentences, glossary terms, no technical jargon
    or internal ids shown to users.
 
 ## Output
