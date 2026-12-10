@@ -7,14 +7,88 @@ enforce the rules on every file Claude writes.
 It is opinionated for the modern Next.js stack: **App Router · React · TypeScript strict ·
 Tailwind CSS · Zod · Vitest**. It works with pnpm, npm, yarn and bun.
 
+## Getting started
+
+### 1. Get the kit (once)
+
 ```bash
-git clone https://github.com/angeloferrera/next-claude-harness
-./next-claude-harness/install.sh path/to/your-next-app
+git clone https://github.com/angeloferrera/next-claude-harness ~/next-claude-harness
 ```
 
-Then open Claude Code **inside your project** (restart the session if it was already open, so the
-new commands are loaded) and run `/fill-claude-md`. The commands exist only in projects where the
-installer ran, not in this repository.
+### 2. Install it into a Next.js project
+
+```bash
+cd path/to/your-next-app
+~/next-claude-harness/install.sh .
+```
+
+The installer asks for a project name, a one-sentence description and a task prefix (e.g. `APP`
+→ `APP-001`); add `--yes` to accept the defaults. It reads `package.json` to detect the package
+manager and builds the gate from your `test`, `typecheck` and `lint` scripts (plus `build` for the
+full gate). Run `install.sh --help` for all options.
+
+### 3. Check the gate
+
+```bash
+.claude/gate.sh
+```
+
+If a command is missing or wrong, edit `GATE` / `GATE_FULL` in `.claude/harness.env`. No `test`
+script yet? Add Vitest first: the harness assumes TDD.
+
+### 4. Tailor the contract
+
+Open Claude Code **inside the project**. If a session was already open there, restart it so the new
+commands are loaded. Then run:
+
+```
+/fill-claude-md
+```
+
+Claude explores the codebase and fills the TODO sections of `CLAUDE.md` (stack, routes, layers,
+reference examples, tech debt). It cannot edit `.claude/harness.env` (a hook protects it), so it
+lists any changes there for you to apply by hand.
+
+### 5. Write the product invariants yourself
+
+The **Product invariants** section of `CLAUDE.md` is the part no tool can guess: the rules that
+make your product what it is (who may see what, what an LLM may never decide, what is immutable).
+Write them as facts, with the reason.
+
+### 6. Commit the harness
+
+```bash
+git add CLAUDE.md AGENTS.md .claude docs
+git commit -m "chore: add Claude Code harness"
+```
+
+Everyone on the team now gets the same contract, agents and hooks.
+
+### Already have a CLAUDE.md or .claude/settings.json?
+
+The installer **never overwrites**. Existing files stay untouched and the harness version is written
+next to them as `<file>.harness-new` (e.g. `CLAUDE.md.harness-new`). Merge by hand, or ask Claude
+to merge them, then delete the `.harness-new` files. For `settings.json`, keep your existing keys
+and add the harness `hooks` block. `--force` overwrites instead: use it only on a clean git tree.
+
+### Daily use
+
+| You want to… | Do this |
+|---|---|
+| Build a feature | `/new-feature <description>` → review the plan in `docs/plans/` → `/build-feature <slug>` |
+| Make a small change | Just ask Claude: the contract and hooks apply all the same |
+| Check before a commit or PR | `/pr-check` |
+| Run the gate yourself | `.claude/gate.sh` (`--full` adds the production build) |
+| Describe a new area of the product | Copy `docs/specs/_template.md` to `docs/specs/<area>.md` |
+
+### Updating the harness
+
+```bash
+cd ~/next-claude-harness && git pull
+cd path/to/your-next-app && ~/next-claude-harness/install.sh .
+```
+
+Files you already have get a `.harness-new` copy: compare and keep what you want.
 
 ---
 
@@ -155,6 +229,19 @@ normal permission prompts, so do not blanket-allow write commands on `.claude/`.
   the documentation index.
 - **Agents:** add a domain reviewer (e.g. `content-reviewer.md`) and list it in the Agent team table.
 - **Turn a check off:** set its flag to `0` in `harness.env`, or remove the hook from `settings.json`.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `Unknown command: /fill-claude-md` (or `/new-feature`, `/build-feature`) | The commands exist only in a project where `install.sh` ran, not in this repository or other folders. Open Claude Code inside that project; if it was already open, restart the session. |
+| `No package.json in …` | Run the installer from (or point it at) the root of the Next.js app. In a monorepo, install into the app folder. |
+| `.claude/gate.sh` fails right after install | A script it calls is missing or broken. Fix `GATE` in `.claude/harness.env`, or fix the script, then rerun. |
+| Claude says it cannot edit `harness.env`, `settings.json` or a hook | Intended: those files decide what runs automatically. Apply the change yourself. |
+| Claude says it cannot edit `.env` | Intended. Put the variable name in `.env.example` and set the real value yourself. |
+| `lint-fix: LINT_FIX_CMD … is not a supported preset` | `LINT_FIX_CMD` must be exactly `<pnpm exec\|npx\|yarn\|bunx\|bun x> <eslint --fix\|biome check --write\|prettier --write>`, or empty to disable. |
+| A check is too strict for your project | Tune it in `.claude/harness.env` (limits, patterns) or set its flag to `0`. |
+| Hooks seem not to run | Check that `.claude/settings.json` contains the `hooks` block (it may be in `settings.json.harness-new` if you had one) and that the scripts are executable (`chmod +x .claude/*.sh .claude/hooks/*.sh`). Install `jq` if you can. |
 
 ## Development
 
