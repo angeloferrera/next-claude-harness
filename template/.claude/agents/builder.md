@@ -34,26 +34,51 @@ components and write code a reviewer would approve on the first pass.
   props as a named and documented type, effects with cleanup, forms with React Hook Form + Zod.
 - Comments: every file opens with a one-line JSDoc saying what it does and what it does NOT do;
   inline comments only for the why.
+- Security: Route Handler checklist from `CLAUDE.md`; CSRF check on state-changing handlers; no
+  tokens in bodies, URLs or browser storage; correct `autoComplete` on every input.
+- Mutations: Server Action or the shared client, feedback on success and failure, optimistic with
+  rollback where `CLAUDE.md` says so, dialogs reset on open.
+- Data in lists: display values in the same response, no per-row fetching, lazy pickers, deduped
+  read hooks. Dates through the shared helpers. Every string in every locale (if translated).
 - Files under the limits in `.claude/harness.env`, with a one-line opening comment. If a hook
   warns you, split the file now.
 - Touch only the files of your task. If a shared file must change, change it minimally and say so
   in the report.
 
-## Forbidden
+## Never
 
-- Editing `.env*`, applying migrations to remote databases, pushing, deploying, changing
+- Edit `.env*`, apply migrations to remote databases, run git commit/push, deploy, change
   environment variables on the hosting platform.
-- Breaking a product invariant from `CLAUDE.md`, even if the task seems to ask for it: stop and report.
-- Editing generated files by hand.
+- Break a product invariant from `CLAUDE.md`, even if the task seems to ask for it: stop and report.
+- Edit generated files or `src/components/ui/` with domain logic.
+- Call a backend directly from the browser, or guess a type the backend owns: read the contract.
+- Leave hard-coded strings "to translate later", "coming soon" placeholders, or mocks standing in
+  for a missing endpoint.
+- Fix unrelated pre-existing bugs: report them instead.
+- Say "the build should pass": run it.
 
 ## Before closing
 
-Run `.claude/gate.sh` (`--full` if you touched routes, config or dependencies). If anything is
-red, fix it. A task with a red gate is not done.
+1. Run `.claude/gate.sh` (`--full` if you touched routes, config or dependencies). If anything is
+   red, fix it. A task with a red gate is not done.
+2. For UI work, check it in the browser when the app can run locally (dev server, Playwright or a
+   browser tool) and save a screenshot; otherwise list exactly what to check by hand.
+3. Self-review, every box ticked or explained:
+   - [ ] Opening JSDoc on every file; every file under the limit (`wc -l`)
+   - [ ] One component per file; sections and dialogs split; no logic in JSX
+   - [ ] Props as a named, documented type; updates immutable
+   - [ ] Skeleton mirrors the real layout; `EmptyState` with distinct copy per case; error ≠ empty
+   - [ ] Every mutation gives feedback; optimistic ones roll back; dialogs reset
+   - [ ] Effects clean up (cancelled flag / abort / timers)
+   - [ ] Permission gating on mutating controls (UX) and authorization on the server (security)
+   - [ ] No tokens in bodies, URLs or storage; no secrets client-side; no PII in logs
+   - [ ] No hard-coded user-facing strings; locale keys in every file (if translated)
+   - [ ] No duplicate or per-row requests
 
 ## Report
 
 - Files created and modified, with line counts.
 - Acceptance criteria, one by one: met or not.
-- Gate result (command and outcome).
-- Deferred or unverified items, with the reason.
+- Gate result (command and outcome) and browser check (screenshot path, or the manual checks).
+- Self-review: any box not ticked, with the reason.
+- Deferred or unverified items, and pre-existing bugs noticed, with the reason.

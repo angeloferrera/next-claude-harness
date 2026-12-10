@@ -25,6 +25,13 @@ the cost (extra round trips, bytes, renders, queries) and the fix. Prefer eviden
    through `next/font`.
 6. **Caching:** data that could be cached per the installed Next version is refetched on every
    request; sensitive data cached where it must not be.
+7. **Client requests:** the same GET fired by several components on one screen (missing
+   module-level cache + in-flight dedup, or inconsistent query-library use); a whole collection
+   fetched to resolve a few ids instead of one batched lookup; display values fetched per row or per
+   cell instead of joined in the list response; pickers and popovers fetching before they open;
+   search without debounce or cancellation.
+8. **Effects:** fetches in effects without cancellation (wasted work and races), effects with
+   unstable dependencies re-running on every render.
 
 When possible, confirm with numbers: run `.claude/gate.sh --full` and read the build output for
 route sizes, or count queries in the relevant test.

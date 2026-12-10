@@ -27,7 +27,24 @@ Every finding: file, line, attack or leak scenario, fix.
    shared cache; CSV exports protected against formula injection (cells starting with `= + - @`).
 7. **Abuse:** rate limiting on public endpoints that send email, accept tokens or call paid APIs;
    webhooks verify signatures; cron routes check their secret.
-8. **Product invariants:** every invariant in `CLAUDE.md` still holds after this change.
+8. **Sessions and cookies:** session tokens never in response bodies, URLs, `localStorage` or
+   `sessionStorage`; cookies written only by the cookie module with `HttpOnly`, `Secure`,
+   `SameSite`, `Path=/` and the right `Max-Age`; 401 clears the session and never retries in a
+   loop; one-time tokens hashed, expiring, single use, removed from the URL after use.
+9. **CSRF:** state-changing Route Handlers check `Origin` (or the custom header added by the shared
+   client); no state change on GET; `serverActions.allowedOrigins` minimal.
+10. **Route Handler checklist:** auth first; Zod `safeParse` with 422; no business rules inline;
+    `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on sensitive responses; error
+    mapping without internals; uniform 404 for invalid, expired or foreign tokens and ids.
+11. **Proxy / middleware:** only routing on cookie presence; no data calls; never the only check.
+    Redirect targets (`from`) are relative paths only.
+12. **Separate backend (if any):** never called from the browser directly; backend URL server-only;
+    types taken from the contract, not guessed.
+13. **Forms:** correct `autoComplete` on every input; password fields with the agreed minimum and
+    strength feedback.
+14. **Effects:** fetches in effects are cancelled on unmount (no race writing stale data into
+    another user's view).
+15. **Product invariants:** every invariant in `CLAUDE.md` still holds after this change.
 
 ## Output
 

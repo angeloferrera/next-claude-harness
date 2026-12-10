@@ -8,7 +8,7 @@ HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
 HARNESS_KEYS=' GATE GATE_FULL FULL_GATE_TRIGGERS CODE_EXTS TEST_PATTERNS LINT_FIX_CMD MAX_LINES
   MAX_TEST_LINES SIZE_EXCLUDE LOG_PATTERN PII_FIELDS PUBLIC_ENV_SECRET_WORDS PUBLIC_ENV_ALLOW
   PROTECTED_FILES PROTECTED_ALLOW CLEANLINESS_CHECK TAILWIND_COLOR_CHECK TAILWIND_COLOR_FILES
-  HEADER_COMMENT_CHECK HEADER_COMMENT_EXCLUDE '
+  HEADER_COMMENT_CHECK HEADER_COMMENT_EXCLUDE I18N_DIR '
 
 # load_harness_env <file>: reads KEY='value' lines as plain data. Never sources the file, so a
 # value like $(cmd) is kept as text and nothing in the config is executed when a hook runs.
@@ -166,6 +166,30 @@ check_header_comment() {
     return 1
   fi
   return 0
+}
+
+# check_i18n_parity <path>: when a locale file in I18N_DIR is written, every locale must have the
+# same keys. Needs jq; skipped without it or when the project has no locale folder.
+check_i18n_parity() {
+  local file=$1 dir ref ref_keys keys f missing extra status=0
+  [ -n "${I18N_DIR:-}" ] || return 0
+  case "$file" in */"$I18N_DIR"/*.json) ;; *) return 0 ;; esac
+  command -v jq >/dev/null 2>&1 || return 0
+  dir=$(dirname "$file")
+  ref=$(find "$dir" -maxdepth 1 -name '*.json' | sort | head -n 1)
+  ref_keys=$(jq -c '[paths(scalars) | map(tostring) | join(".")] | sort' "$ref" 2>/dev/null) || return 0
+  while IFS= read -r f; do
+    [ "$f" = "$ref" ] && continue
+    keys=$(jq -c '[paths(scalars) | map(tostring) | join(".")] | sort' "$f" 2>/dev/null) || continue
+    [ "$keys" = "$ref_keys" ] && continue
+    missing=$(jq -nr --argjson a "$ref_keys" --argjson b "$keys" '($a - $b) | join(", ")')
+    extra=$(jq -nr --argjson a "$keys" --argjson b "$ref_keys" '($a - $b) | join(", ")')
+    echo "i18n keys differ between $(basename "$ref") and $(basename "$f") (CLAUDE.md → i18n):" >&2
+    [ -n "$missing" ] && echo "  missing in $(basename "$f"): $missing" >&2
+    [ -n "$extra" ] && echo "  only in $(basename "$f"): $extra" >&2
+    status=1
+  done < <(find "$dir" -maxdepth 1 -name '*.json' | sort)
+  return "$status"
 }
 
 # check_client_secrets <path>: secrets reaching the browser. Flags NEXT_PUBLIC_ names that look like

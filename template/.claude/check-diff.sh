@@ -23,6 +23,10 @@ while IFS= read -r f; do
   check_client_secrets "$PWD/$f" || status=1
   check_cleanliness "$PWD/$f" || status=1
   check_header_comment "$PWD/$f" || status=1
+  check_i18n_parity "$PWD/$f" || status=1
+  if [[ $f == src/app/* || $f == src/components/* || $f == app/* || $f == components/* ]]; then
+    user_visible=1
+  fi
   check_tailwind_colors "$PWD/$f" || status=1
   matches_any "$f" "${FULL_GATE_TRIGGERS:-}" && needs_full=1
   if has_code_ext "$f" && grep -qE "^[[:space:]]*['\"]use server['\"]" "$f"; then
@@ -38,5 +42,8 @@ if [ -n "${entry_points:-}" ]; then
 fi
 
 [ "$needs_full" = "1" ] && echo "FULL_GATE: the diff touches routes, config or dependencies → run .claude/gate.sh --full"
+if [ "${user_visible:-0}" = "1" ] && ! grep -qx 'CHANGELOG.md' <<< "$changed"; then
+  echo "CHANGELOG: UI files changed but CHANGELOG.md did not → run /make-changelog if users will notice."
+fi
 [ "$status" = "0" ] && echo "Diff checks green."
 exit "$status"

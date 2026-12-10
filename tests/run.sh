@@ -169,6 +169,38 @@ echo "$out" | grep -q "FULL_GATE" && ok "check-diff asks for the full gate on ap
 echo 'console.log(user.email)' > "$P/src/lib/new.ts"
 (cd "$P" && .claude/check-diff.sh >/dev/null 2>&1); expect "check-diff fails on a dirty change" 1 $?
 
+echo "i18n parity"
+mkdir -p "$P/messages"
+echo '{"common":{"save":"Save","cancel":"Cancel"}}' > "$P/messages/en.json"
+echo '{"common":{"save":"Salva","cancel":"Annulla"}}' > "$P/messages/it.json"
+expect "matching locale files pass" 0 "$(run_hook post-write-checks.sh "$P/messages/it.json")"
+echo '{"common":{"save":"Salva"}}' > "$P/messages/it.json"
+expect "missing key in a locale is flagged" 2 "$(run_hook post-write-checks.sh "$P/messages/it.json")"
+rm -rf "$P/messages"
+
+echo "update"
+cp "$WORK/harness.env.bak" "$P/.claude/harness.env"
+rm -f "$P/CLAUDE.md.harness-new"
+echo "# filled by the project" > "$P/CLAUDE.md"
+echo "custom agent edit" >> "$P/.claude/agents/builder.md"
+perl -pi -e "s/^GATE=.*/GATE='my-own-gate'/; s/^HEADER_COMMENT_CHECK=.*\n//" "$P/.claude/harness.env"
+rm -f "$P/.claude/commands/merge-harness-update.md"
+bash "$KIT/install.sh" --update "$P" > "$WORK/update.log" 2>&1
+expect "install.sh --update exits 0" 0 $?
+grep -q '^# filled by the project' "$P/CLAUDE.md" && [ -f "$P/CLAUDE.md.harness-new" ] \
+  && ok "CLAUDE.md kept, update written as .harness-new" || fail "CLAUDE.md handling on update"
+grep -q "GATE='my-own-gate'" "$P/.claude/harness.env" && ok "existing harness.env values kept" || fail "harness.env value overwritten"
+grep -q "^HEADER_COMMENT_CHECK=1" "$P/.claude/harness.env" && ok "missing harness.env keys added" || fail "missing key not added"
+[ "$(grep -c '^GATE=' "$P/.claude/harness.env")" = "1" ] && ok "no duplicate keys" || fail "duplicate keys in harness.env"
+! grep -q "custom agent edit" "$P/.claude/agents/builder.md" && ok "kit files refreshed" || fail "agent not refreshed"
+ls "$P"/.harness-backup/*/.claude/agents/builder.md >/dev/null 2>&1 && grep -q "custom agent edit" "$P"/.harness-backup/*/.claude/agents/builder.md \
+  && ok "replaced kit files backed up" || fail "no backup of replaced file"
+[ -f "$P/.claude/commands/merge-harness-update.md" ] && ok "new kit files added" || fail "new command missing"
+[ -s "$P/.claude/.harness-version" ] && ok "kit version recorded" || fail "kit version missing"
+grep -q "APP-001" "$P/docs/plans/_template.md" && ok "task prefix reused on update" || fail "task prefix lost on update"
+(cd "$P" && bash "$KIT/install.sh" --update . > /dev/null 2>&1); expect "second update is idempotent" 0 $?
+[ "$(grep -c '^HEADER_COMMENT_CHECK=' "$P/.claude/harness.env")" = "1" ] && ok "second update adds nothing twice" || fail "keys duplicated on second update"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ]

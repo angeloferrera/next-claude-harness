@@ -22,17 +22,27 @@ spec in `docs/specs/`. Think like the people who will use this screen every day.
    and copy, placed where the data would be, action hidden without permission; `ErrorState` or
    `error.tsx` with cause and retry, never confused with empty; spinner and disabled button while
    pending; no layout shift.
-5. **Accessibility:** labels, visible focus, contrast, table headers, correct `aria-*`, nothing
-   conveyed by color alone.
-6. **Typography:** the type roles declared in `CLAUDE.md`, no arbitrary sizes; inputs ≥ 16px on mobile; one `h1`,
-   no skipped heading levels; tabular figures for numbers in tables.
+5. **Accessibility:** labels, visible focus, contrast, table headers, `aria-label` on icon-only
+   buttons, `aria-pressed` on toggles, `sr-only` text where needed, correct `autoComplete`, focus
+   trapped in dialogs and returned on close, nothing conveyed by color alone, reduced motion
+   respected.
+6. **Typography:** the type roles declared in `CLAUDE.md`, no arbitrary sizes; inputs ≥ 16px on
+   mobile; one `h1`, no skipped heading levels; tabular figures for numbers in tables.
 7. **Text length:** reading width ≤ ~70 characters; UI paragraphs ≤ 3–4 lines; headings short;
    button labels 1–3 words starting with a verb; messages say what happened and what to do;
    layouts hold with the longest realistic string.
-8. **Interaction:** pending state on submit, no double submit, confirmation on destructive
-   actions, validation messages next to the field, nothing reachable only on hover.
-9. **Copy:** the project's language and tone, short sentences, glossary terms, no technical jargon
-   or internal ids shown to users.
+8. **Interaction:** pending state on submit, no double submit, validation messages next to the
+   field, nothing reachable only on hover; hover, focus-visible, disabled and transition classes as
+   declared; optimistic changes roll back with a toast on failure.
+9. **Dialogs:** reset on open, Cancel left and primary right, Cancel always available, specific
+   confirm copy naming the object and the loss (a generic "Are you sure?" is HIGH), mobile width.
+10. **Responsive:** works at 360px; fields stack; tables scroll inside their container or become
+    cards; sidebars become drawers; touch targets ≥ 40px.
+11. **Copy and i18n:** the project's language and tone, short sentences, glossary terms, no
+    technical jargon or internal ids; no hard-coded strings and keys in every locale (if
+    translated); plurals via ICU.
+
+Two empty-state cases sharing the same copy is a HIGH finding.
 
 ## Output
 

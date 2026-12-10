@@ -50,6 +50,23 @@ TODO: the route tree and who can reach each branch
 /dev/ui/*             → design system gallery, 404 in production
 ```
 
+### Providers and shells
+
+```
+TODO: the provider tree, outermost first, and which layout mounts it
+<html> → ThemeProvider → (app)/layout: SessionProvider → PermissionsProvider → AppShell
+```
+
+Server layouts fetch the session and pass it to client providers as props; providers never
+re-fetch what the server already loaded. Each hook that reads a provider fails closed outside it
+(returns "no access", never "full access").
+
+### Feature flags
+
+TODO: how unfinished features are gated (env flag, per-tenant flag, flag service), where flags are
+read (server only), and how a flag is removed once the feature ships. Never ship "coming soon"
+placeholders: implement the feature or hide its entry point behind a flag.
+
 ### Code layers
 
 ```
@@ -121,17 +138,74 @@ Write them as facts, with the reason. Examples of the kind of thing that belongs
 - **Authorization:** every page, Server Action and Route Handler checks the session and the
   caller's rights before reading or writing data. Layouts are not a security boundary: check in
   the page, action or handler too. Ids from the URL or a form are checked against what the caller
-  may access (no IDOR).
-- **Input:** Zod at every boundary, with length limits and closed enums.
+  may access (no IDOR). UI permission gating is UX only.
+- **Input:** Zod at every boundary (`safeParse`, never `parse` that throws into a 500), with length
+  limits and closed enums.
 - **Secrets:** never in code, tests or client components. `.env*` files are not edited (a hook
   blocks it): document new variables in `.env.example`.
 - **Logs:** never emails, names, tokens, passwords or free text. Only ids and counts (a hook warns).
-- **Output:** no `dangerouslySetInnerHTML` with data. Sensitive responses use
-  `Cache-Control: no-store`. Errors shown to users carry no internal detail.
+- **Output:** no `dangerouslySetInnerHTML` with data. Errors shown to users carry no internal
+  detail; invalid, expired and foreign tokens or ids all get the same 404.
 - **Database:** parameterized queries or the ORM only. TODO: row-level security, roles, tenancy.
 - **Abuse:** rate limiting on public endpoints that send email, accept tokens or call paid APIs.
+  Webhooks verify their signature; cron routes check their secret.
 - **Production:** never apply migrations to production, push to the main branch, change production
   environment variables or delete data without the user's explicit confirmation in this conversation.
+
+### Sessions and cookies
+
+TODO: the auth provider and where the session lives. Whatever the provider:
+
+- **Session tokens never reach client JavaScript**: not in response bodies, URLs, `localStorage` or
+  `sessionStorage`. Browser storage holds only transient UI state.
+- **Session cookies:** `HttpOnly`, `Secure`, `SameSite=Lax` (or `Strict` when no cross-site entry
+  link must keep the session), `Path=/`, no `Domain` unless subdomains must share it (prefer the
+  `__Host-` prefix). `Max-Age` matches the real session lifetime.
+- **Cookies are written in one module** (TODO: path), never ad hoc in handlers.
+- **On 401:** clear the session and send the user to sign-in with a `from` parameter
+  (relative paths only). Never retry a 401 in a loop.
+- **One-time tokens** (invites, password reset, magic links): high entropy, stored hashed, expiring,
+  single use, removed from the URL after use (`history.replaceState`).
+- **Passwords:** minimum length TODO (≥ 12 recommended), strength feedback, correct `autoComplete`
+  (`current-password` / `new-password`).
+
+### CSRF and request integrity
+
+- Server Actions get Next.js's built-in origin check: keep `serverActions.allowedOrigins` minimal.
+- **Route Handlers that change state** (POST/PUT/PATCH/DELETE) check the `Origin` header against the
+  app's own origin, or require a custom header the browser cannot send cross-site
+  (e.g. `X-Requested-With`) added by the shared client.
+- Never change state on GET.
+
+### Route Handler checklist
+
+Every Route Handler:
+
+1. Authenticates and authorizes first (public handlers say so in their opening comment).
+2. Parses params, query and body with Zod `safeParse`; returns **422** with field errors on failure.
+3. Calls a service; never contains business rules.
+4. Returns sensitive data with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+5. Maps errors to status codes without leaking internals (401, 403, 404, 409, 422, 500).
+
+### Proxy / middleware
+
+`proxy.ts` (or `middleware.ts` on older versions) only routes: it checks that a session cookie
+exists to redirect signed-out users to sign-in and signed-in users away from public-only pages.
+It makes no data or authenticated backend calls and is never the only authorization check.
+
+### Talking to a separate backend
+
+TODO, delete if there is none. The browser never calls the backend directly and never sees its URL
+or credentials: client code goes through one client (TODO: e.g. `src/lib/api/client.ts` →
+`/api/proxy/*`), server code through one server fetcher (TODO: `src/lib/api/server.ts`). The backend
+URL is a server-only variable. Types mirror the backend contract and are never guessed: read the
+contract (OpenAPI, the backend model) before writing a type.
+
+### Security headers
+
+Set in `next.config.*` for every route: `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, `frame-ancestors 'none'` (or an allowlist),
+`Permissions-Policy` for unused features. TODO: Content-Security-Policy, starting in report-only.
 
 ## Data and migrations
 
@@ -242,9 +316,42 @@ export function ProjectListSkeleton() {
 ### Feedback and errors
 
 - Success and failure of user actions: one toast (`toast.success` / `toast.error`), one sentence.
+  Never `alert()`, never `console.log` as feedback, never an error swallowed without UI.
 - Form errors next to the field (`FormMessage`), plus a form-level message for server errors.
-- Destructive actions go through `ConfirmDialog`, which names the object and what will be lost.
+- Destructive actions go through `ConfirmDialog` with specific copy that names the object and what
+  will be lost ("Delete 'Q3 report'? Its 12 files will be removed permanently."), never a generic
+  "Are you sure?".
 - Never show raw error messages, stack traces or ids to users.
+
+### Dialogs
+
+- Opening a dialog resets its form; closing it discards unsaved state.
+- Footer: secondary action (`Cancel`, ghost or outline) on the left, primary on the right; Cancel is
+  always available, the primary is disabled while submitting.
+- Width `max-w-[calc(100vw-2rem)] sm:max-w-md` (wider only for real content needs); focus is
+  trapped inside (Radix does it) and returns to the trigger on close.
+- One task per dialog. A multi-step flow shows the steps; more than ~3 steps becomes a page.
+
+### Interaction states
+
+| State | Classes / behavior |
+|---|---|
+| Hover on clickable rows and items | `hover:bg-muted` (or `hover:bg-accent`) |
+| Keyboard focus | `focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2` |
+| Disabled | `disabled:opacity-50 disabled:cursor-not-allowed`, plus the reason in a tooltip when not obvious |
+| Pressed (large CTAs only) | `active:scale-[0.98]` |
+| Transitions | `transition-colors` by default; panels and drawers `transition-[opacity,transform] duration-300` |
+| Toggles | `aria-pressed` (or a switch with `role="switch"`) |
+
+Respect `prefers-reduced-motion`: no movement-based animation without a reduced alternative.
+
+### Responsive
+
+- Mobile-first; everything works at **360px** wide.
+- Fields stack on mobile and sit side by side from `md:`. Tables become cards or scroll horizontally
+  inside their container, never the page.
+- Sidebars become drawers below `lg`. Detail views with tabs show the tabs on mobile only.
+- Touch targets at least 40×40px.
 
 ### Typography
 
@@ -278,12 +385,24 @@ inside a `size-16 rounded-2xl bg-muted` container. Decorative icons are `aria-hi
 - Long user content is truncated (`truncate` / `line-clamp-*`) with the full value available in a
   tooltip or detail view. Test layouts with the longest realistic string, not the sample one.
 
-### Copy and i18n
+### Copy
 
-- TODO: language, tone, form of address, terms to use and to avoid. Short sentences, no jargon, no
-  internal ids shown to users.
-- TODO if the app is translated: every user-facing string goes through the i18n library and is
-  added to every locale file in the same change. No hard-coded strings in JSX.
+TODO: language, tone, form of address, terms to use and to avoid. Short sentences, no jargon, no
+internal ids shown to users.
+
+### i18n
+
+TODO: delete this section if the app has one language. Otherwise (defaults for next-intl, adapt):
+
+- **No hard-coded user-facing strings in JSX**, including labels, placeholders, `aria-label`,
+  toasts and error messages. "Translate later" is not allowed.
+- **Every key exists in every locale file** (`messages/<locale>.json`), added in the same change.
+  A hook checks key parity whenever a locale file is written; the `i18n-add` skill adds keys to
+  all locales at once.
+- One namespace per feature; shared words (save, cancel, error, retry) live in `common`.
+- Counts use ICU plurals (`{count, plural, =0 {…} one {…} other {…}}`), never string concatenation.
+- Client components use `useTranslations("ns")`, Server Components `getTranslations("ns")`.
+- Dates, numbers and currencies are formatted through the i18n formatter for the active locale.
 
 ## Components (ENFORCED)
 
@@ -385,12 +504,35 @@ The Server Action parses the same schema again: client validation is UX, server 
   tabs, pagination) lives in search params so it survives reloads and can be shared.
 - **A read hook used by several components** dedupes its requests (shared cache or a single
   provider): the same GET must not fire twice for one screen.
+- **Updates are immutable:** spread into new objects and arrays, never mutate state or props.
+- **Async handlers passed as props** are wrapped in `useCallback` when the child is memoized or
+  uses them in an effect.
+
+### Mutations
+
+- **Server Actions or the shared API client only**, never ad-hoc `fetch` calls scattered in
+  components.
+- After a successful mutation, refresh what changed (`revalidatePath` / `revalidateTag` /
+  `router.refresh()` per the installed Next version) instead of patching unrelated local state.
+- **Optimistic updates** for quick, likely-to-succeed actions (toggle, rename, reorder, follow):
+  apply immediately, call the server, and on failure **roll back** and show `toast.error`. When the
+  server answers "already in that state" (e.g. 409 on follow, 404 on unfollow), keep the optimistic
+  state and show nothing. Use React's `useOptimistic` where it fits.
+- Slow or destructive actions are not optimistic: show a pending state and wait for the server.
+- Every mutation has a `try/catch` (or result check) that ends in user feedback.
 
 ### Permissions in the UI
 
 Hide or disable controls the user may not use, through one helper (TODO: e.g.
 `can(user, "create", "project")`). This is UX only: the server action or handler always enforces
 authorization again.
+
+- The list of actions and resources lives in one typed module (TODO: path), mirrored from the
+  server's permission catalog, never re-typed as strings in components.
+- Check a permission in the **scope where it is granted**: a permission given per project (or per
+  workspace) is checked where that project is loaded, not in a global shell where the answer would
+  be wrong.
+- Missing `read` permission shows the "no permission" empty state, not an error.
 
 ## Code style
 
@@ -404,9 +546,25 @@ authorization again.
 - Prefer immutable data: return new objects, do not mutate arguments or props.
 - Errors: domain functions return typed results or throw typed errors; entry points translate them
   into user messages. Never swallow an error silently.
-- **Dates:** store and send timestamps as ISO strings in UTC; calendar days (due dates, birthdays)
-  as `yyyy-MM-dd` without timezone. Format only through the shared helpers (TODO: path), never
-  `new Date(iso)` piped into ad-hoc formatting, never `toLocaleDateString()` in components.
+- **Enforce rules with tools when possible:** a rule that ESLint (`no-restricted-syntax`,
+  `no-restricted-imports`) or a test can check should be one, not only a line here.
+
+### Dates and timezones
+
+One rule per kind of value. Format and parse only through the shared helpers (TODO: path).
+
+| Kind | Examples | Stored / sent as | Shown as |
+|---|---|---|---|
+| Timestamp | `createdAt`, `updatedAt` | ISO string in UTC, unchanged | date and time in the user's timezone (TODO: user setting → org default → browser) |
+| Calendar day | due date, birthday, start date | `yyyy-MM-dd`, no timezone, never shifted | the same day for every viewer |
+| Relative period | "today", "last 7 days" in saved filters | the period name, not resolved dates | resolved when read, in the reference timezone (TODO) |
+
+- "Today" and "overdue" for team data use one reference timezone (TODO: org or user), so the whole
+  team sees the same state.
+- Forbidden outside the helpers: `new Date(iso)` piped into formatting, `toLocaleDateString()` /
+  `toLocaleTimeString()`, `toISOString()` on a local date to build a day, arithmetic on
+  `getTimezoneOffset()`. `new Date("2026-03-01")` is UTC midnight: it shows the previous day west
+  of UTC.
 
 ### Cleanliness
 
@@ -426,9 +584,24 @@ authorization again.
   you filter and sort on, no N+1 (load relations in one query).
 - Client bundle: keep `"use client"` leaves small, import heavy libraries dynamically
   (`next/dynamic`) only where used, no full-library imports for one helper.
-- Images through `next/image` with explicit size; fonts through `next/font`.
+- Images through `next/image` with explicit size and `remotePatterns`; fonts through `next/font`,
+  never a font CDN. Barrel-heavy libraries listed in `optimizePackageImports`.
 - Targets: LCP < 2.5s, INP < 200ms, CLS < 0.1 on a mid-range phone. TODO: how you measure them.
 - Measure before optimizing; state the numbers in the report when performance was the goal.
+
+### Requests from the client
+
+- **No duplicate requests.** A read hook mounted by more than one component keeps a module-level
+  cache plus an in-flight map, so concurrent callers share one promise (or use one query library,
+  TODO: e.g. TanStack Query, consistently). Check the network panel on the screens you touched.
+- **Never fetch a whole collection to resolve a few ids.** Batch lookups made in the same tick
+  into one `?id=in(…)` request through one shared store.
+- **Lists get display values in the same response** (joined or hydrated server-side), never one
+  request per row or per cell. N rows × M columns of fetching hooks is a request storm.
+- **Lazy by default inside lists:** pickers, popovers and previews fetch only when opened (an
+  `enabled` flag tied to `onOpenChange`).
+- Search inputs are debounced (~300ms) and cancel the previous request.
+- Long lists (> ~200 rows) are paginated or virtualized.
 
 ## Tests (TDD)
 
@@ -447,8 +620,9 @@ Before saying "done":
 1. **Gate:** `.claude/gate.sh` green (`--full` if routes, config or dependencies changed).
 2. **Architecture:** layers respected, pure rules without I/O, two repository implementations,
    Zod at boundaries, no duplication.
-3. **Security:** auth in every new page, action and handler; no secrets in client code; no
-   personal data in logs; sensitive responses not cached.
+3. **Security:** auth in every new page, action and handler; Route Handler checklist applied;
+   CSRF check on state-changing handlers; no tokens in bodies, URLs or browser storage; no secrets
+   in client code; no personal data in logs; sensitive responses not cached.
 4. **Pattern consistency:** the page uses one of the declared layouts; same loading (skeleton,
    button spinner), empty (`EmptyState`, three cases), error (`ErrorState`, toast) and permission
    patterns as the rest of the app; same import order and error handling.
@@ -456,9 +630,13 @@ Before saying "done":
    gallery entry, copy (and every locale file, if translated).
 6. **Components:** one per file, sections and dialogs split, no logic in JSX, props typed and
    documented, effects cleaned up.
-7. **Performance:** no waterfalls, no N+1, no duplicate requests, small client leaves.
-8. **Files:** under the line limits, opening JSDoc present, nothing dead or commented out.
-9. **Honest report:** what is done, what was deferred and why, what is not verified.
+7. **Logic:** mutations with feedback and rollback where optimistic; dialogs reset; dates through
+   the helpers; i18n keys in every locale (if translated).
+8. **Performance:** no waterfalls, no N+1, no duplicate or per-row requests, small client leaves.
+9. **Files:** under the line limits, opening JSDoc present, nothing dead or commented out.
+10. **Verified:** gate output read, UI checked in the browser or the manual checks listed, changelog
+    entry for user-visible changes.
+11. **Honest report:** what is done, what was deferred and why, what is not verified.
 
 ## Way of working
 
@@ -467,8 +645,29 @@ Before saying "done":
    change the plan is one sentence, but it exists.
 2. **Ask only what changes the outcome.** Product choices go to the user; technical choices you
    make yourself and explain.
-3. **Small steps, gate after each.** Never stack changes on a red gate.
-4. **Report honestly.** Done, deferred, not verified. Never claim a check you did not run.
+3. **Small steps, gate after each.** Never stack changes on a red gate. Never say "the build
+   should pass": run it.
+4. **Verify in the browser** for UI work when the app can run locally (dev server, Playwright or a
+   browser tool, with a screenshot of the result). If it cannot run (no credentials, no data), say
+   so and list what to check by hand.
+5. **Stay in scope.** A pre-existing bug found along the way goes in the report, not in the diff.
+6. **Never fake it.** A missing backend endpoint, decision or credential is reported and the part
+   marked deferred, never simulated with mocks or "coming soon" placeholders.
+7. **Contradictory request?** Pick the interpretation that is safest for the user, say which one.
+8. **Report honestly.** Done, deferred, not verified. Never claim a check you did not run.
+
+### Requests to other teams
+
+When the work needs something another team owns (backend endpoint, design asset, infrastructure),
+say what is needed in the conversation; open a ticket only with the user's approval. **Describe the
+problem and the need, not the solution**: what the user cannot do, what data is missing, which
+screen is blocked. The owning team decides endpoints, fields and schemas.
+
+### Changelog
+
+Every user-visible change gets an entry, written for users (what they can now do, not how it was
+built). `/make-changelog` drafts it from the diff into `CHANGELOG.md` under `Unreleased`
+(TODO: or your own changelog system). Invisible changes (refactors, tests) need none.
 
 ## Agent team
 
@@ -503,6 +702,12 @@ skill runs the final checklist.
   or the orchestrator applies them.
 - **Verify, don't trust.** The orchestrator re-runs the gate after the agents finish, and reads the
   diff before reporting.
+- **Loop limits.** At most 3 builder ↔ reviewer rounds per task; then stop and ask the user whether
+  to reduce scope or accept the remaining findings as debt. At most 1 discovery round per plan:
+  fill gaps with targeted reads instead of relaunching agents. An agent that errors or stalls is
+  reported, not retried forever.
+- **Order matters.** If the gate is red after the builder, send the errors back to the builder;
+  do not run reviewers on code that does not build.
 
 ## Documentation index
 

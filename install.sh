@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the harness into a Next.js project: copies template/, detects the package manager and
 # scripts, fills the placeholders. Never overwrites: existing files get a .harness-new sibling.
+# With --update, refreshes an existing install (see update_file below) and backs up what it replaces.
 set -euo pipefail
 
 usage() {
@@ -8,6 +9,9 @@ usage() {
 Usage: install.sh [options] [target-dir]
 
 Options:
+  --update               Update an existing install: refresh kit files (with a backup), add new
+                         keys to harness.env keeping your values, write CLAUDE.md/AGENTS.md
+                         updates as .harness-new for /merge-harness-update
   --name <name>          Project name (default: "name" in package.json, or the folder name)
   --description <text>   One-sentence description of the product
   --prefix <PREFIX>      Task id prefix for plans, e.g. APP → APP-001 (default: TASK)
@@ -18,9 +22,10 @@ EOF
 }
 
 KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TARGET="." NAME="" DESCRIPTION="" PREFIX="" FORCE=0 YES=0
+TARGET="." NAME="" DESCRIPTION="" PREFIX="" FORCE=0 YES=0 UPDATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --update) UPDATE=1; YES=1; shift ;;
     --name) NAME=$2; shift 2 ;;
     --description) DESCRIPTION=$2; shift 2 ;;
     --prefix) PREFIX=$2; shift 2 ;;
@@ -82,6 +87,12 @@ done
 COMMANDS="${COMMANDS}.claude/gate.sh          # the gate: must be green before work is done"
 
 # --- questions ---------------------------------------------------------------------
+if [ "$UPDATE" = "1" ]; then
+  [ -f "$TARGET/.claude/harness.env" ] || { echo "No existing install in $TARGET (.claude/harness.env missing). Run without --update." >&2; exit 1; }
+  # Reuse the values chosen at install time.
+  [ -z "$NAME" ] && NAME="$(sed -n 's/^# AGENTS.md — //p' "$TARGET/AGENTS.md" 2>/dev/null | head -n 1)"
+  [ -z "$PREFIX" ] && PREFIX="$(perl -ne 'print $1 and exit if /\*\*([A-Z][A-Z0-9]*)-001/' "$TARGET/docs/plans/_template.md" 2>/dev/null || true)"
+fi
 [ -z "$NAME" ] && NAME="$(pkg_field name)"
 [ -z "$NAME" ] && NAME="$(basename "$TARGET")"
 ask() { # ask <var> <question> <default>
@@ -106,25 +117,89 @@ export H_PROJECT_NAME="$NAME" H_PROJECT_DESCRIPTION="$DESCRIPTION" H_TASK_PREFIX
   H_PACKAGE_MANAGER="$PM" H_GATE="$GATE" H_GATE_FULL="$GATE_FULL" H_LINT_FIX_CMD="$LINT_FIX_CMD" \
   H_COMMANDS="$COMMANDS"
 
-written=() kept=()
+render() { perl -pe 's/\{\{(\w+)\}\}/exists $ENV{"H_$1"} ? $ENV{"H_$1"} : $&/ge' "$1"; }
+
+# merge_env <new-rendered> <existing>: appends keys missing from the existing harness.env, with the
+# comment lines right above them. Existing values are never changed.
+merge_env() {
+  local line comments="" added=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      \#*) comments="${comments}${line}"$'\n' ;;
+      "") comments="" ;;
+      *=*)
+        if ! grep -q "^${line%%=*}=" "$2"; then added="${added}${comments}${line}"$'\n'; fi
+        comments="" ;;
+    esac
+  done < "$1"
+  [ -z "$added" ] && return 1
+  printf '\n# --- Added by harness update on %s ---\n%s' "$(date +%Y-%m-%d)" "$added" >> "$2"
+}
+
+BACKUP_DIR="$TARGET/.harness-backup/$(date +%Y%m%d-%H%M%S)"
+written=() kept=() updated=() unchanged=() backed_up=0
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+# update_file <rel> <rendered-tmp>: how --update treats each kind of file.
+update_file() {
+  local rel=$1 new=$2 dest="$TARGET/$1"
+  if [ ! -e "$dest" ]; then
+    mkdir -p "$(dirname "$dest")"; cp "$new" "$dest"; written+=("$rel"); return
+  fi
+  if cmp -s "$new" "$dest"; then unchanged+=("$rel"); return; fi
+  case "$rel" in
+    CLAUDE.md|AGENTS.md|.claude/settings.json)
+      cp "$new" "$dest.harness-new"; kept+=("$rel") ;;
+    .claude/harness.env)
+      if merge_env "$new" "$dest"; then updated+=("$rel (new keys added, your values kept)"); else unchanged+=("$rel"); fi ;;
+    *)
+      mkdir -p "$(dirname "$BACKUP_DIR/$rel")"; cp "$dest" "$BACKUP_DIR/$rel"; backed_up=1
+      cp "$new" "$dest"; updated+=("$rel") ;;
+  esac
+}
+
 while IFS= read -r -d '' src; do
   rel="${src#"$KIT_DIR/template/"}"
-  dest="$TARGET/$rel"
-  if [ -e "$dest" ] && [ "$FORCE" != "1" ]; then
-    dest="$dest.harness-new"
-    kept+=("$rel")
+  render "$src" > "$tmp"
+  if [ "$UPDATE" = "1" ]; then
+    update_file "$rel" "$tmp"
+  else
+    dest="$TARGET/$rel"
+    if [ -e "$dest" ] && [ "$FORCE" != "1" ]; then dest="$dest.harness-new"; kept+=("$rel"); fi
+    mkdir -p "$(dirname "$dest")"; cp "$tmp" "$dest"; written+=("${dest#"$TARGET/"}")
   fi
-  mkdir -p "$(dirname "$dest")"
-  perl -pe 's/\{\{(\w+)\}\}/exists $ENV{"H_$1"} ? $ENV{"H_$1"} : $&/ge' "$src" > "$dest"
-  case "$dest" in *.sh|*.sh.harness-new) chmod +x "$dest" ;; esac
-  written+=("${dest#"$TARGET/"}")
 done < <(find "$KIT_DIR/template" -type f ! -name '.DS_Store' -print0)
+find "$TARGET/.claude" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+git -C "$KIT_DIR" rev-parse --short HEAD > "$TARGET/.claude/.harness-version" 2>/dev/null || true
+
+list() { [ "$#" -gt 0 ] && printf '  %s\n' "$@"; return 0; }
+if [ "$UPDATE" = "1" ]; then
+  echo "Harness updated in $TARGET (kit version $(cat "$TARGET/.claude/.harness-version" 2>/dev/null || echo unknown))."
+  [ "${#written[@]}" -gt 0 ] && { echo; echo "New files:"; list "${written[@]}"; }
+  [ "${#updated[@]}" -gt 0 ] && { echo; echo "Updated:"; list "${updated[@]}"; }
+  [ "$backed_up" = "1" ] && echo && echo "Previous versions saved in ${BACKUP_DIR#"$TARGET/"}/ (add .harness-backup/ to .gitignore)."
+  if [ "${#kept[@]}" -gt 0 ]; then
+    echo; echo "Your version kept, update written as .harness-new:"; list "${kept[@]}"
+    cat <<'EOF'
+
+Next steps:
+  1. Restart Claude Code in the project (new commands load at start), then run: /merge-harness-update
+     It merges CLAUDE.md.harness-new and AGENTS.md.harness-new into your files, keeping your content.
+  2. If .claude/settings.json.harness-new exists, merge it by hand (Claude may not edit settings).
+  3. Run .claude/gate.sh and commit.
+EOF
+  else
+    echo; echo "Nothing to merge. Run .claude/gate.sh and commit."
+  fi
+  exit 0
+fi
 
 echo "Installed ${#written[@]} files into $TARGET."
 if [ "${#kept[@]}" -gt 0 ]; then
   echo
   echo "These files already existed and were NOT overwritten. Merge the .harness-new copies by hand:"
-  printf '  %s\n' "${kept[@]}"
+  list "${kept[@]}"
 fi
 cat <<EOF
 

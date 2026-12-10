@@ -78,17 +78,39 @@ and add the harness `hooks` block. `--force` overwrites instead: use it only on 
 | Build a feature | `/new-feature <description>` → review the plan in `docs/plans/` → `/build-feature <slug>` |
 | Make a small change | Just ask Claude: the contract and hooks apply all the same |
 | Check before a commit or PR | `/pr-check` |
+| Write a changelog entry | `/make-changelog [PR or branch]` |
+| Add translated text | `/i18n-add` (adds the key to every locale file) |
 | Run the gate yourself | `.claude/gate.sh` (`--full` adds the production build) |
 | Describe a new area of the product | Copy `docs/specs/_template.md` to `docs/specs/<area>.md` |
 
-### Updating the harness
+### Updating a project that already has the harness
 
 ```bash
-cd ~/next-claude-harness && git pull
-cd path/to/your-next-app && ~/next-claude-harness/install.sh .
+cd ~/next-claude-harness && git pull                              # 1. get the new kit
+cd path/to/your-next-app && ~/next-claude-harness/install.sh --update .   # 2. update the project
 ```
 
-Files you already have get a `.harness-new` copy: compare and keep what you want.
+`--update` treats each kind of file differently, so nothing you wrote is lost:
+
+| File | What happens |
+|---|---|
+| Hooks, scripts, agents, commands, skills, doc templates | Replaced by the new version; the old one is saved in `.harness-backup/<date>/` |
+| `.claude/harness.env` | Your values are kept; only new keys are added at the end |
+| `CLAUDE.md`, `AGENTS.md` | Kept; the new version is written as `CLAUDE.md.harness-new` / `AGENTS.md.harness-new` |
+| `.claude/settings.json` | Kept if you changed it; the new version goes to `settings.json.harness-new` |
+| Files new in the kit | Added |
+
+Then:
+
+3. **Restart Claude Code** in the project (new commands load at start) and run
+   `/merge-harness-update`. Claude merges the new rules into your `CLAUDE.md` and `AGENTS.md`,
+   keeps everything project-specific, and deletes the `.harness-new` files.
+4. If `settings.json.harness-new` exists, merge it by hand (Claude may not edit settings).
+5. Run `.claude/gate.sh`, review the diff, commit. Add `.harness-backup/` to `.gitignore`.
+
+The installed kit version is recorded in `.claude/.harness-version`.
+
+**Installed before `--update` existed?** Same steps: `--update` works on any earlier install.
 
 ---
 
@@ -140,7 +162,11 @@ AGENTS.md                     short brief for any coding agent
     new-feature.md            /new-feature: writes docs/plans/<slug>.md, no code
     build-feature.md          /build-feature: builder → simplify → reviewers → fix → gate
     fill-claude-md.md         /fill-claude-md: tailors CLAUDE.md to your codebase
-  skills/pr-check/SKILL.md    go/no-go checklist before a commit or PR
+    make-changelog.md         /make-changelog: user-facing entry in CHANGELOG.md
+    merge-harness-update.md   /merge-harness-update: merges a kit update into CLAUDE.md/AGENTS.md
+  skills/
+    pr-check/SKILL.md         go/no-go checklist before a commit or PR
+    i18n-add/SKILL.md         adds translation keys to every locale file
 docs/
   specs/_template.md          what an area does (rules, permissions, states, copy)
   plans/_template.md          how a feature is built (decisions, task board)
@@ -159,38 +185,50 @@ exist, it writes `CLAUDE.md.harness-new` next to them for you to merge.
 | Architecture | Route tree, `src/lib/<domain>` layering, dependency rules, reference examples |
 | Next.js rules | Server Components by default, Server Actions as public endpoints, `server-only`, `NEXT_PUBLIC_`, `loading`/`error`/`not-found`, caching, images and fonts |
 | Product invariants | The rules only you know: fill them in (BLOCKING) |
-| Security | Auth everywhere, Zod, secrets, logs, output, abuse, production actions (BLOCKING) |
+| Providers and feature flags | Provider tree, fail-closed hooks, flags instead of "coming soon" |
+| Security | Auth everywhere, Zod `safeParse`, secrets, logs, uniform 404, abuse, production actions (BLOCKING) |
+| Sessions and cookies | Tokens never in JS/URLs/storage, cookie attributes, one cookie module, 401 handling, one-time tokens, passwords |
+| CSRF and Route Handlers | Origin checks, no state change on GET, 5-step Route Handler checklist (422, `no-store`, `nosniff`) |
+| Proxy, separate backend, headers | Proxy only routes; backend never called from the browser; security headers and CSP |
 | Data and migrations | Forward-only migrations, constraints, validated JSON columns |
 | UI and design system | shadcn/ui + lucide + sonner defaults, pure `ui/` primitives, tokens, shared patterns, accessibility |
 | Page layouts | List, detail, settings and form shapes with header structure and max widths |
 | Skeletons (MANDATORY) | 7 rules, anti-patterns and a reference component: mirror the real layout and dimensions |
 | Empty states (MANDATORY) | Three cases with three copies (no data, no results, no permission), placement, reference code |
-| Feedback and errors | Toasts, field errors, confirm dialogs, no raw errors shown |
+| Feedback and errors | Toasts, field errors, specific confirm copy, no raw errors shown |
+| Dialogs, interaction states, responsive | Reset on open, footer order, hover/focus/disabled classes, reduced motion, 360px, drawers, touch targets |
 | Typography and icons | Class table for every text role, fonts, input size on mobile, icon sizes |
 | Text length | Reading width, paragraph length, title, label and message length, truncation |
-| Copy and i18n | Tone, terms, every string in every locale file |
+| Copy and i18n | Tone, terms; no hard-coded strings, key parity (hook-checked), namespaces, ICU plurals |
 | Components (ENFORCED) | 80–150 lines (250 max), one per file, sections and dialogs split, no logic in JSX, props drilling ≤ 2, splitting example |
 | Comments (ENFORCED) | Opening JSDoc on every file (what it does and does NOT), documented props types, JSDoc on non-obvious exports, why-only inline comments |
-| React patterns | Server vs client, React Hook Form + Zod with a shared schema, effects with cleanup, state placement, request dedup, permission gating as UX only |
-| Code style and cleanliness | Function limits, naming, import order, errors, dates and timezones, no dead code or leftovers |
+| React patterns | Server vs client, React Hook Form + Zod with a shared schema, effects with cleanup, state placement, immutable updates |
+| Mutations | Server Actions or one client, revalidation, optimistic updates with rollback, feedback on every mutation |
+| Permissions in the UI | One helper, one typed catalog, checked in the scope where granted, UX only |
+| Code style and cleanliness | Function limits, naming, import order, errors, rules enforced by lint, no dead code or leftovers |
+| Dates and timezones | Timestamp vs calendar day vs relative period, one reference timezone, forbidden APIs |
 | Performance | No waterfalls, no N+1, small client bundles, Core Web Vitals targets |
+| Requests from the client | Dedup with cache + in-flight map, batched id lookups, no per-row fetching, lazy pickers, debounce |
 | Tests | TDD, table tests, in-memory repositories, actions tested for bad input and bad callers |
 | Final checklist | What must be true before saying "done" (BLOCKING) |
-| Way of working | Plan first, ask only what matters, small steps, honest reports |
-| Agent team and sub-agent rules | Roles, order, exclusive file scopes, no git on the shared worktree, complete briefs |
+| Way of working | Plan first, ask only what matters, small steps, browser verification, stay in scope, never fake it, honest reports |
+| Requests to other teams and changelog | Describe the problem not the solution; user-facing changelog entries |
+| Agent team and sub-agent rules | Roles, order, exclusive file scopes, no git on the shared worktree, complete briefs, loop limits |
 
 ## The workflow
 
 ```
 /new-feature "invite teammates by email"
-   → reads CLAUDE.md, spec, code → asks product questions → docs/plans/invite-teammates.md
+   → intake: 2–4 questions on the forks that change the plan
+   → parallel discovery: codebase patterns, data contract, UX, architecture, security
+   → docs/plans/invite-teammates.md (decisions, risks, task board)
 
 /build-feature invite-teammates
    → pre-flight gate
    → builder per task (parallel when files are disjoint) → gate after each
    → simplifier (split, dedupe, remove dead code) → gate
-   → architect + security (+ ux, + performance) reviewers in parallel
-   → fix CRITICAL/HIGH → re-check → pr-check → report
+   → architect + security (+ ux, + performance) reviewers in parallel, only on green code
+   → fix CRITICAL/HIGH (max 3 rounds, then ask) → browser check → pr-check → changelog → report
 ```
 
 For small changes, just ask Claude: the contract and hooks apply all the same.
@@ -208,6 +246,7 @@ For small changes, just ask Claude: the contract and hooks apply all the same.
 | Secrets reaching the browser | after write | `PUBLIC_ENV_SECRET_WORDS`, `PUBLIC_ENV_ALLOW` |
 | Leftovers (`console.log`, `any`, bare `@ts-ignore`) | after write | `CLEANLINESS_CHECK` |
 | Tailwind palette classes (`bg-red-500`) | after write | `TAILWIND_COLOR_CHECK`, `TAILWIND_COLOR_FILES` |
+| i18n key parity across `messages/*.json` | after writing a locale file | `I18N_DIR` (empty = off) |
 
 Post-write hooks never undo the write: they exit with code 2 so Claude sees the finding and fixes
 it immediately. Hooks are plain bash; `jq` is recommended (a `sed` fallback is built in).
@@ -250,6 +289,7 @@ normal permission prompts, so do not blanket-allow write commands on `.claude/`.
 | Symptom | Cause and fix |
 |---|---|
 | `Unknown command: /fill-claude-md` (or `/new-feature`, `/build-feature`) | The commands exist only in a project where `install.sh` ran, not in this repository or other folders. Open Claude Code inside that project; if it was already open, restart the session. |
+| `Unknown command: /merge-harness-update` after updating | The project had an install older than this command. Run `install.sh --update .` (it adds new files), then restart Claude Code. |
 | `No package.json in …` | Run the installer from (or point it at) the root of the Next.js app. In a monorepo, install into the app folder. |
 | `.claude/gate.sh` fails right after install | A script it calls is missing or broken. Fix `GATE` in `.claude/harness.env`, or fix the script, then rerun. |
 | Claude says it cannot edit `harness.env`, `settings.json` or a hook | Intended: those files decide what runs automatically. Apply the change yourself. |
