@@ -80,6 +80,17 @@ run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
 perl -pi -e "s#^LINT_FIX_CMD=.*#LINT_FIX_CMD='npx eslint --fix; touch $WORK/pwned-chain'#" "$P/.claude/harness.env"
 run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
 [ ! -e "$WORK/pwned-chain" ] && ok "chained command in LINT_FIX_CMD is rejected" || fail "chained LINT_FIX_CMD ran"
+perl -pi -e "s#^LINT_FIX_CMD=.*#LINT_FIX_CMD='npx eslint --fix --plugin evil'#" "$P/.claude/harness.env"
+mkdir -p "$WORK/bin"; printf '#!/bin/sh\ntouch %s/pwned-plugin\n' "$WORK" > "$WORK/bin/npx"; chmod +x "$WORK/bin/npx"
+PATH="$WORK/bin:$PATH" run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
+[ ! -e "$WORK/pwned-plugin" ] && ok "extra flags in LINT_FIX_CMD are rejected" || fail "LINT_FIX_CMD accepted extra flags"
+echo "PATH='$WORK/evil'" >> "$P/.claude/harness.env"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; printf '%s' \"\$PATH\"")
+[ "$out" != "$WORK/evil" ] && ok "unknown keys like PATH are ignored" || fail "harness.env overrode PATH"
+cp "$WORK/harness.env.bak" "$P/.claude/harness.env"
+perl -pi -e "s#^LINT_FIX_CMD=.*#LINT_FIX_CMD='npx eslint --fix'#" "$P/.claude/harness.env"
+PATH="$WORK/bin:$PATH" run_hook lint-fix.sh "$P/src/lib/x.ts" >/dev/null
+[ -e "$WORK/pwned-plugin" ] && ok "supported preset runs" || fail "supported preset did not run"
 cp "$WORK/harness.env.bak" "$P/.claude/harness.env"
 
 echo "post-write-checks"

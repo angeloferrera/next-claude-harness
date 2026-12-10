@@ -4,6 +4,11 @@
 
 HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
 
+# Keys load_harness_env accepts. Anything else (PATH, IFS, NODE_OPTIONS, BASH_ENV…) is ignored.
+HARNESS_KEYS=' GATE GATE_FULL FULL_GATE_TRIGGERS CODE_EXTS TEST_PATTERNS LINT_FIX_CMD MAX_LINES
+  MAX_TEST_LINES SIZE_EXCLUDE LOG_PATTERN PII_FIELDS PUBLIC_ENV_SECRET_WORDS PUBLIC_ENV_ALLOW
+  PROTECTED_FILES PROTECTED_ALLOW CLEANLINESS_CHECK TAILWIND_COLOR_CHECK TAILWIND_COLOR_FILES '
+
 # load_harness_env <file>: reads KEY='value' lines as plain data. Never sources the file, so a
 # value like $(cmd) is kept as text and nothing in the config is executed when a hook runs.
 load_harness_env() {
@@ -12,6 +17,7 @@ load_harness_env() {
   while IFS= read -r line || [ -n "$line" ]; do
     [[ $line =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
     key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+    [[ $HARNESS_KEYS == *[[:space:]]"$key"[[:space:]]* ]] || continue
     if [[ $value =~ ^\'(.*)\'$ ]] || [[ $value =~ ^\"(.*)\"$ ]]; then
       value=${BASH_REMATCH[1]}
     fi
