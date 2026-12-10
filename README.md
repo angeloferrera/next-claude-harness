@@ -12,7 +12,9 @@ git clone https://github.com/angeloferrera/next-claude-harness
 ./next-claude-harness/install.sh path/to/your-next-app
 ```
 
-Then, in Claude Code inside your project: `/fill-claude-md`.
+Then open Claude Code **inside your project** (restart the session if it was already open, so the
+new commands are loaded) and run `/fill-claude-md`. The commands exist only in projects where the
+installer ran, not in this repository.
 
 ---
 
