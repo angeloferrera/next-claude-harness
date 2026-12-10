@@ -52,8 +52,27 @@ hook_file_path() {
     path=$(printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
     path=${path//\\\\/\\}
   fi
-  printf '%s' "${path//\\//}"
+  canonical_path "$path"
 }
+
+# canonical_path <path>: the form Windows actually opens, so aliases cannot dodge the checks.
+# Backslashes → slashes; NTFS stream suffixes (file::$DATA, file:stream) removed; trailing dots and
+# spaces removed from each segment (".env." and ".env " open ".env"); 8.3 short names expanded
+# with cygpath when available. "." and ".." segments are left alone.
+canonical_path() {
+  local p=${1//\\//} drive=""
+  [ -z "$p" ] && return 0
+  if [[ $p =~ ^[A-Za-z]: ]]; then drive=${p:0:2}; p=${p:2}; fi
+  p=$(printf '%s' "$p" | perl -pe 's{:[^/]*}{}g; s{([^/]+)}{ my $s = $1; $s =~ s/[. ]+$// unless $s =~ /^\.+$/; $s }ge')
+  p="$drive$p"
+  if command -v cygpath >/dev/null 2>&1; then
+    p=$(cygpath -m -l "$p" 2>/dev/null || printf '%s' "$p")
+  fi
+  printf '%s' "$p"
+}
+
+# has_short_name <path>: true when a segment looks like an 8.3 short name (PROGRA~1, SETTIN~1.JSO).
+has_short_name() { [[ $1 =~ (^|/)[^/]*~[0-9]+([./]|$) ]]; }
 
 # matches_any <path> <glob|glob|...>: true when the path matches one of the globs.
 matches_any() {
@@ -86,7 +105,15 @@ is_test_file() { matches_any "$1" "${TEST_PATTERNS:-}"; }
 # (macOS and Windows file systems are) and applies to both the given and the symlink-resolved path.
 check_protected() {
   local candidate lower base
-  for candidate in "$1" "$(resolve_path "$1")"; do
+  case "${OSTYPE:-}" in
+    msys*|cygwin*)
+      # A short name that cygpath could not expand cannot be checked reliably: fail closed.
+      if has_short_name "$1"; then
+        echo "Editing $(basename "$1") is blocked: 8.3 short names (NAME~1) cannot be verified. Use the full path." >&2
+        return 1
+      fi ;;
+  esac
+  for candidate in "$1" "$(canonical_path "$(resolve_path "$1")")"; do
     lower=$(lowercase "$candidate")
     if matches_any "$lower" "$(lowercase "$HARNESS_PROTECTED")"; then
       echo "Editing $(basename "$candidate") is blocked: harness files decide what runs on every write." >&2

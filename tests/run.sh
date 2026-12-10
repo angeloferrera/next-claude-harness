@@ -79,6 +79,15 @@ win() { printf '{"tool_input":{"file_path":"%s"}}' "$2" | bash "$H/$1" >/dev/nul
 expect "C:\\...\\.env is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.env')"
 expect "C:\\...\\.claude\\hooks\\x.sh is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.claude\\hooks\\x.sh')"
 expect "C:\\...\\src\\a.ts is allowed" 0 "$(win block-protected.sh 'C:\\proj\\src\\a.ts')"
+expect "'.env.' (trailing dot) is blocked" 2 "$(run_hook block-protected.sh "$P/.env.")"
+expect "'.env ' (trailing space) is blocked" 2 "$(run_hook block-protected.sh "$P/.env ")"
+expect "settings.json::\$DATA (NTFS stream) is blocked" 2 "$(run_hook block-protected.sh "$P/.claude/settings.json::\$DATA")"
+expect "'.claude./hooks/x.sh' is blocked" 2 "$(run_hook block-protected.sh "$P/.claude./hooks/x.sh")"
+expect "C:\\...\\settings.json. is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.claude\\settings.json.')"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c "OSTYPE=msys; . '$H/lib.sh'; check_protected 'C:/proj/.claude/SETTIN~1.JSO' 2>/dev/null; echo \$?")
+[ "$out" = "1" ] && ok "8.3 short name fails closed on Windows" || fail "8.3 short name not blocked"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; canonical_path 'C:/a/../b/./c.ts'")
+[ "$out" = "C:/a/../b/./c.ts" ] && ok "'.' and '..' segments are preserved" || fail "dot segments altered: $out"
 cp "$P/.claude/harness.env" "$WORK/harness.env.lf"
 perl -pi -e 's/\n/\r\n/' "$P/.claude/harness.env"
 out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; printf '%s' \"\$MAX_LINES\"")
