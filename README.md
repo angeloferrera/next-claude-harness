@@ -266,9 +266,11 @@ Hooks run automatically, without a permission prompt, so they must not become a 
 - Claude cannot edit the hooks, `settings.json`, `harness.env`, `gate.sh` or `check-diff.sh`
   through Edit/Write (hard-coded, so changing the config cannot lift it). Claude proposes changes;
   you apply them.
-- Protected-file matching is case-insensitive, follows symlinks and uses the path Windows actually
-  opens: trailing dots and spaces (`.env.`), NTFS streams (`settings.json::$DATA`) and backslashes
-  are normalized; an 8.3 short name (`SETTIN~1.JSO`) that cannot be expanded is blocked.
+- Protected-file matching checks every form of the path: as given, with `.` / `..` resolved,
+  symlink-resolved, and on Windows with the aliases Win32 applies (trailing dots and spaces like
+  `.env.`, NTFS streams like `settings.json::$DATA`, 8.3 short names expanded). Matching is
+  case-insensitive, done in pure bash, and ambiguous paths (segments like `...` or `. .`, `..`
+  above the root, unexpandable short names) are blocked.
 
 Edits through the Bash tool (e.g. `sed -i`) are outside hook reach: they go through Claude Code's
 normal permission prompts, so do not blanket-allow write commands on `.claude/`.

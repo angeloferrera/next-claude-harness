@@ -41,8 +41,10 @@ resolve_path() {
   realpath "$1" 2>/dev/null || readlink -f "$1" 2>/dev/null || printf '%s' "$1"
 }
 
-# Reads the hook JSON from stdin and prints tool_input.file_path (empty when absent).
-# Windows paths (C:\repo\src\a.ts) are normalized to forward slashes so every glob matches.
+is_windows() { case "${OSTYPE:-}" in msys*|cygwin*) return 0 ;; esac; return 1; }
+
+# Reads the hook JSON from stdin and prints tool_input.file_path (empty when absent), unchanged
+# except that on Windows backslashes, which are separators there, become forward slashes.
 hook_file_path() {
   local input path
   input=$(cat)
@@ -52,22 +54,50 @@ hook_file_path() {
     path=$(printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
     path=${path//\\\\/\\}
   fi
-  canonical_path "$path"
+  if is_windows; then path=${path//\\//}; fi
+  printf '%s' "$path"
 }
 
-# canonical_path <path>: the form Windows actually opens, so aliases cannot dodge the checks.
-# Backslashes → slashes; NTFS stream suffixes (file::$DATA, file:stream) removed; trailing dots and
-# spaces removed from each segment (".env." and ".env " open ".env"); 8.3 short names expanded
-# with cygpath when available. "." and ".." segments are left alone.
-canonical_path() {
-  local p=${1//\\//} drive=""
-  [ -z "$p" ] && return 0
+# lexical_path <path>: resolves "." and ".." without touching the disk (pure bash, no perl).
+# On Windows it also applies the aliases Win32 applies: NTFS stream suffixes (file::$DATA) and
+# trailing dots and spaces (".env." opens ".env") are removed from each segment.
+# Returns 2 for paths it cannot interpret safely: a segment made only of dots and spaces other
+# than "." / "..", a segment that vanishes once aliases are removed, or ".." above the root.
+lexical_path() {
+  local p=$1 drive="" abs="" s orig n odd='^[. ]+$'
+  local -a segs out=()
   if [[ $p =~ ^[A-Za-z]: ]]; then drive=${p:0:2}; p=${p:2}; fi
-  p=$(printf '%s' "$p" | perl -pe 's{:[^/]*}{}g; s{([^/]+)}{ my $s = $1; $s =~ s/[. ]+$// unless $s =~ /^\.+$/; $s }ge')
-  p="$drive$p"
-  if command -v cygpath >/dev/null 2>&1; then
-    # cygpath expands short names only for paths that exist: expand the file if it exists,
-    # otherwise its folder (a new file's own name cannot be a short-name alias of anything).
+  [[ $p == /* ]] && abs=/
+  IFS='/' read -r -a segs <<< "$p"
+  for orig in ${segs[@]+"${segs[@]}"}; do
+    s=$orig
+    if [[ $s =~ $odd && $s != . && $s != .. ]]; then return 2; fi
+    if is_windows; then
+      s=${s%%:*}
+      while [[ $s == *[.\ ] && $s != . && $s != .. ]]; do s=${s%?}; done
+      if [ -z "$s" ] && [ -n "$orig" ]; then return 2; fi
+    fi
+    case "$s" in
+      ""|.) ;;
+      ..)
+        n=${#out[@]}
+        if [ "$n" -gt 0 ] && [ "${out[$((n - 1))]}" != ".." ]; then
+          unset "out[$((n - 1))]"; out=(${out[@]+"${out[@]}"})
+        elif [ -n "$abs" ]; then return 2
+        else out+=(..)
+        fi ;;
+      *) out+=("$s") ;;
+    esac
+  done
+  local IFS=/
+  printf '%s%s%s' "$drive" "$abs" "${out[*]+"${out[*]}"}"
+}
+
+# windows_expand <path>: expands 8.3 short names with cygpath (Windows only). cygpath expands only
+# existing paths, so a new file is expanded through its folder.
+windows_expand() {
+  local p=$1
+  if is_windows && command -v cygpath >/dev/null 2>&1; then
     if [ -e "$p" ]; then
       p=$(cygpath -m -l "$p" 2>/dev/null || printf '%s' "$p")
     elif [ -d "$(dirname "$p")" ]; then
@@ -107,19 +137,31 @@ has_code_ext() {
 
 is_test_file() { matches_any "$1" "${TEST_PATTERNS:-}"; }
 
-# check_protected <path>: refuses harness files, secrets and keys. Matching is case-insensitive
-# (macOS and Windows file systems are) and applies to both the given and the symlink-resolved path.
+# check_protected <path>: refuses harness files, secrets and keys. Every form of the path is
+# checked: as given, with "." / ".." resolved (and Windows aliases removed), symlink-resolved, and
+# with Windows short names expanded. Matching is case-insensitive. Ambiguous paths fail closed.
 check_protected() {
-  local candidate lower base
-  case "${OSTYPE:-}" in
-    msys*|cygwin*)
-      # A short name that cygpath could not expand cannot be checked reliably: fail closed.
-      if has_short_name "$1"; then
-        echo "Editing $(basename "$1") is blocked: 8.3 short names (NAME~1) cannot be verified. Use the full path." >&2
+  local raw=$1 norm real candidate lower base
+  local -a candidates=("$raw")
+  if ! norm=$(lexical_path "$raw"); then
+    echo "Editing '$raw' is blocked: the path has segments that cannot be interpreted safely." >&2
+    return 1
+  fi
+  real=$(resolve_path "$raw")
+  candidates+=("$norm" "$real")
+  norm=$(lexical_path "$real") && candidates+=("$norm")
+  if is_windows; then
+    for candidate in "${candidates[@]}"; do
+      candidate=$(windows_expand "$candidate")
+      if has_short_name "$candidate"; then
+        echo "Editing $(basename "$candidate") is blocked: 8.3 short names (NAME~1) cannot be verified. Use the full path." >&2
         return 1
-      fi ;;
-  esac
-  for candidate in "$1" "$(canonical_path "$(resolve_path "$1")")"; do
+      fi
+      candidates+=("$candidate")
+    done
+  fi
+  for candidate in "${candidates[@]}"; do
+    [ -z "$candidate" ] && continue
     lower=$(lowercase "$candidate")
     if matches_any "$lower" "$(lowercase "$HARNESS_PROTECTED")"; then
       echo "Editing $(basename "$candidate") is blocked: harness files decide what runs on every write." >&2

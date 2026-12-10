@@ -74,23 +74,33 @@ expect "harness.env is protected" 2 "$(run_hook block-protected.sh "$P/.claude/h
 expect "gate.sh is protected" 2 "$(run_hook block-protected.sh "$P/.claude/gate.sh")"
 expect "agents stay editable" 0 "$(run_hook block-protected.sh "$P/.claude/agents/builder.md")"
 
-echo "windows paths and line endings"
-win() { printf '{"tool_input":{"file_path":"%s"}}' "$2" | bash "$H/$1" >/dev/null 2>&1; echo $?; }
-expect "C:\\...\\.env is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.env')"
-expect "C:\\...\\.claude\\hooks\\x.sh is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.claude\\hooks\\x.sh')"
-expect "C:\\...\\src\\a.ts is allowed" 0 "$(win block-protected.sh 'C:\\proj\\src\\a.ts')"
-expect "'.env.' (trailing dot) is blocked" 2 "$(run_hook block-protected.sh "$P/.env.")"
-expect "'.env ' (trailing space) is blocked" 2 "$(run_hook block-protected.sh "$P/.env ")"
-expect "settings.json::\$DATA (NTFS stream) is blocked" 2 "$(run_hook block-protected.sh "$P/.claude/settings.json::\$DATA")"
-expect "'.claude./hooks/x.sh' is blocked" 2 "$(run_hook block-protected.sh "$P/.claude./hooks/x.sh")"
-expect "C:\\...\\settings.json. is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.claude\\settings.json.')"
-out=$(CLAUDE_PROJECT_DIR="$P" bash -c "OSTYPE=msys; . '$H/lib.sh'; check_protected 'C:/proj/.claude/SETTIN~1.JSO' 2>/dev/null; echo \$?")
-[ "$out" = "1" ] && ok "8.3 short name fails closed on Windows" || fail "8.3 short name not blocked"
-out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; canonical_path 'C:/a/../b/./c.ts'")
-case "$out" in
-  "C:/a/../b/./c.ts"|"C:/b/c.ts") ok "'.' and '..' segments are not mangled" ;;  # cygpath resolves them on Windows
-  *) fail "dot segments altered: $out" ;;
-esac
+echo "path tricks (all platforms)"
+expect "'..' back into .claude/hooks is blocked" 2 "$(run_hook block-protected.sh "$P/.claude/x/../hooks/a.sh")"
+expect "'..' back to .env is blocked" 2 "$(run_hook block-protected.sh "$P/src/../.env")"
+expect "'./' segments do not hide .env" 2 "$(run_hook block-protected.sh "$P/./.env")"
+expect "segment of dots and spaces fails closed" 2 "$(run_hook block-protected.sh "$P/src/. ./a.ts")"
+expect "'...' segment fails closed" 2 "$(run_hook block-protected.sh "$P/.../a.ts")"
+expect "plain nested source file is allowed" 0 "$(run_hook block-protected.sh "$P/src/lib/../app/page.tsx")"
+
+echo "windows paths and line endings (simulated with OSTYPE=msys)"
+# win_hook <json-escaped path>: runs the block-protected logic as it runs under Git Bash.
+win_hook() {
+  printf '{"tool_input":{"file_path":"%s"}}' "$1" | CLAUDE_PROJECT_DIR="$P" bash -c \
+    "OSTYPE=msys; . '$H/lib.sh'; f=\$(hook_file_path); check_protected \"\$f\" 2>/dev/null && echo 0 || echo 2"
+}
+expect "C:\\...\\.env is blocked" 2 "$(win_hook 'C:\\proj\\.env')"
+expect "C:\\...\\.claude\\hooks\\x.sh is blocked" 2 "$(win_hook 'C:\\proj\\.claude\\hooks\\x.sh')"
+expect "C:\\...\\src\\a.ts is allowed" 0 "$(win_hook 'C:\\proj\\src\\a.ts')"
+expect "'.env.' (trailing dot) is blocked" 2 "$(win_hook 'C:\\proj\\.env.')"
+expect "'.env ' (trailing space) is blocked" 2 "$(win_hook 'C:\\proj\\.env ')"
+expect "settings.json::\$DATA (NTFS stream) is blocked" 2 "$(win_hook 'C:\\proj\\.claude\\settings.json::$DATA')"
+expect "'.claude.\\hooks\\x.sh' is blocked" 2 "$(win_hook 'C:\\proj\\.claude.\\hooks\\x.sh')"
+expect "'.claude\\settings.json.' is blocked" 2 "$(win_hook 'C:\\proj\\.claude\\settings.json.')"
+expect "8.3 short name fails closed" 2 "$(win_hook 'C:\\proj\\.claude\\SETTIN~1.JSO')"
+expect "segment that vanishes (':x') fails closed" 2 "$(win_hook 'C:\\proj\\:x\\a.ts')"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; lexical_path '/a/b/../c/./d.ts'")
+[ "$out" = "/a/c/d.ts" ] && ok "lexical_path resolves . and .." || fail "lexical_path gave '$out'"
+expect "unix: '.env.' is a different file and is allowed" 0 "$(run_hook block-protected.sh "$P/notenv.")"
 cp "$P/.claude/harness.env" "$WORK/harness.env.lf"
 perl -pi -e 's/\n/\r\n/' "$P/.claude/harness.env"
 out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; printf '%s' \"\$MAX_LINES\"")
