@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Shared helpers for hooks and scripts: config loading, hook input parsing, the checks themselves.
+# Each check prints its findings on stderr and returns 1 when it finds something.
+
+HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
+if [ -f "$HARNESS_DIR/harness.env" ]; then
+  # shellcheck source=/dev/null
+  . "$HARNESS_DIR/harness.env"
+fi
+
+# Reads the hook JSON from stdin and prints tool_input.file_path (empty when absent).
+hook_file_path() {
+  local input
+  input=$(cat)
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$input" | jq -r '.tool_input.file_path // empty'
+  else
+    printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+  fi
+}
+
+# matches_any <path> <glob|glob|...>: true when the path matches one of the globs.
+matches_any() {
+  local path=$1 pat
+  local -a pats
+  [ -z "${2:-}" ] && return 1
+  IFS='|' read -r -a pats <<< "$2"
+  for pat in "${pats[@]}"; do
+    # shellcheck disable=SC2053
+    [[ $path == $pat ]] && return 0
+  done
+  return 1
+}
+
+# has_code_ext <path>: true when the extension is listed in CODE_EXTS.
+has_code_ext() {
+  local ext="${1##*.}" e
+  local -a exts
+  [ -z "${CODE_EXTS:-}" ] && return 1
+  read -r -a exts <<< "$CODE_EXTS"
+  for e in "${exts[@]}"; do
+    [ "$ext" = "$e" ] && return 0
+  done
+  return 1
+}
+
+is_test_file() { matches_any "$1" "${TEST_PATTERNS:-}"; }
+
+# check_protected <path>: refuses secrets and keys (basename match).
+check_protected() {
+  local base
+  base=$(basename "$1")
+  matches_any "$base" "${PROTECTED_ALLOW:-}" && return 0
+  if matches_any "$base" "${PROTECTED_FILES:-}"; then
+    echo "Editing ${base} is blocked: it may contain secrets (see CLAUDE.md → Security)." >&2
+    echo "Document new variables in .env.example instead and ask the user to set the real value." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_size <path>: enforces MAX_LINES (MAX_TEST_LINES for tests) on source files.
+check_size() {
+  local file=$1 limit lines
+  [ -f "$file" ] && has_code_ext "$file" || return 0
+  matches_any "$file" "${SIZE_EXCLUDE:-}" && return 0
+  limit=${MAX_LINES:-250}
+  is_test_file "$file" && limit=${MAX_TEST_LINES:-400}
+  lines=$(wc -l < "$file" | tr -d ' ')
+  if [ "$lines" -gt "$limit" ]; then
+    echo "$(basename "$file") has ${lines} lines (limit ${limit}, CLAUDE.md → Code style)." >&2
+    echo "Split it: move sections, dialogs, rules or helpers into separate files in the same folder." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_pii_logs <path>: flags log calls that print personal fields. Tests are skipped.
+check_pii_logs() {
+  local file=$1 hits
+  [ -f "$file" ] && has_code_ext "$file" || return 0
+  is_test_file "$file" && return 0
+  [ -z "${LOG_PATTERN:-}" ] && return 0
+  hits=$(grep -inE "${LOG_PATTERN}[^)]*(${PII_FIELDS})" "$file" || true)
+  if [ -n "$hits" ]; then
+    echo "Possible personal data in logs in $(basename "$file"):" >&2
+    echo "$hits" >&2
+    echo "Log only ids and counts (CLAUDE.md → Security)." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_cleanliness <path>: leftovers that should not reach a commit (CLEANLINESS_CHECK=1).
+# Flags console.log, explicit any, and @ts-ignore / eslint-disable without a reason after "--".
+check_cleanliness() {
+  local file=$1 hits
+  [ "${CLEANLINESS_CHECK:-1}" = "1" ] || return 0
+  [ -f "$file" ] && has_code_ext "$file" || return 0
+  is_test_file "$file" && return 0
+  matches_any "$file" "${SIZE_EXCLUDE:-}" && return 0
+  hits=$(grep -nE 'console\.log\(|:[[:space:]]*any([^A-Za-z0-9_]|$)|<any>|as any([^A-Za-z0-9_]|$)|@ts-ignore|eslint-disable' "$file" \
+    | grep -vE '(@ts-ignore|eslint-disable).*[[:space:]]--[[:space:]]+[A-Za-z]' || true)
+  if [ -n "$hits" ]; then
+    echo "Cleanliness issues in $(basename "$file"):" >&2
+    echo "$hits" >&2
+    echo "Remove console.log and any; justify suppressions with '-- reason' (CLAUDE.md → Cleanliness)." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_client_secrets <path>: secrets reaching the browser. Flags NEXT_PUBLIC_ names that look like
+# secrets, and process.env reads of non-public variables inside "use client" files.
+check_client_secrets() {
+  local file=$1 hits="" names reads
+  [ -f "$file" ] && has_code_ext "$file" || return 0
+  is_test_file "$file" && return 0
+  names=$(grep -noE 'NEXT_PUBLIC_[A-Z0-9_]+' "$file" | grep -E "${PUBLIC_ENV_SECRET_WORDS:-SECRET}" \
+    | grep -vE ":(${PUBLIC_ENV_ALLOW:-^$})$" || true)
+  [ -n "$names" ] && hits="$names  ← secret-looking name with the public prefix"$'\n'
+  if head -n 5 "$file" | grep -qE "^[[:space:]]*['\"]use client['\"]"; then
+    reads=$(grep -noE 'process\.env\.[A-Z0-9_]+' "$file" | grep -vE 'process\.env\.(NEXT_PUBLIC_|NODE_ENV$)' || true)
+    [ -n "$reads" ] && hits="${hits}${reads}  ← non-public variable read in a client component"$'\n'
+  fi
+  if [ -n "$hits" ]; then
+    echo "Possible secret exposed to the browser in $(basename "$file"):" >&2
+    printf '%s' "$hits" >&2
+    echo "Read secrets only in server-only modules; NEXT_PUBLIC_ values ship to every visitor (CLAUDE.md → Next.js rules)." >&2
+    return 1
+  fi
+  return 0
+}
+
+# check_tailwind_colors <path>: flags palette classes (bg-red-500…) when TAILWIND_COLOR_CHECK=1.
+check_tailwind_colors() {
+  local file=$1 hits palette
+  [ "${TAILWIND_COLOR_CHECK:-0}" = "1" ] || return 0
+  [ -f "$file" ] && matches_any "$file" "${TAILWIND_COLOR_FILES:-}" || return 0
+  is_test_file "$file" && return 0
+  palette='slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose'
+  hits=$(grep -nE "(^|[^a-z-])(bg|text|border|ring|outline|fill|stroke|from|via|to|divide|placeholder|decoration|shadow|accent|caret)-(${palette})-[0-9]{2,3}([^0-9]|$)" "$file" || true)
+  if [ -n "$hits" ]; then
+    echo "Hard-coded Tailwind colors in $(basename "$file"):" >&2
+    echo "$hits" >&2
+    echo "Use the semantic design tokens instead (CLAUDE.md → UI and design system)." >&2
+    return 1
+  fi
+  return 0
+}

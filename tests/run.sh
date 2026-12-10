@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# End-to-end tests: installs the harness into a throwaway Next.js project, then feeds each hook
+# the JSON Claude Code would send and checks the exit codes. No network, no real Next install.
+set -uo pipefail
+
+KIT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+PASS=0 FAIL=0
+
+ok()   { PASS=$((PASS + 1)); echo "  ok   $1"; }
+fail() { FAIL=$((FAIL + 1)); echo "  FAIL $1"; }
+expect() { # expect <name> <expected-exit> <actual-exit>
+  if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 (expected exit $2, got $3)"; fi
+}
+
+# --- fixture project ------------------------------------------------------------
+P="$WORK/app"
+mkdir -p "$P/src/app" "$P/src/lib" "$P/src/components/ui"
+cat > "$P/package.json" <<'EOF'
+{
+  "name": "demo-app",
+  "scripts": { "dev": "next dev", "test": "vitest", "lint": "eslint .", "build": "next build" },
+  "dependencies": { "next": "16.0.0", "react": "19.0.0" },
+  "devDependencies": { "eslint": "9.0.0", "vitest": "3.0.0", "typescript": "5.6.0" }
+}
+EOF
+touch "$P/pnpm-lock.yaml"
+echo "# existing" > "$P/CLAUDE.md"
+
+echo "install"
+bash "$KIT/install.sh" --yes --prefix APP --description "Demo product." "$P" > "$WORK/install.log" 2>&1
+expect "install.sh exits 0" 0 $?
+[ -f "$P/.claude/settings.json" ] && ok "settings.json copied" || fail "settings.json copied"
+[ -x "$P/.claude/gate.sh" ] && ok "gate.sh executable" || fail "gate.sh executable"
+grep -q '^# existing' "$P/CLAUDE.md" && [ -f "$P/CLAUDE.md.harness-new" ] \
+  && ok "existing CLAUDE.md kept, .harness-new written" || fail "existing CLAUDE.md kept"
+grep -q "GATE='pnpm exec vitest run && pnpm exec tsc --noEmit && pnpm lint'" "$P/.claude/harness.env" \
+  && ok "gate detected from scripts" || fail "gate detected from scripts ($(grep "^GATE=" "$P/.claude/harness.env"))"
+grep -q "GATE_FULL='pnpm build'" "$P/.claude/harness.env" && ok "full gate detected" || fail "full gate detected"
+grep -q "LINT_FIX_CMD='pnpm exec eslint --fix'" "$P/.claude/harness.env" && ok "eslint fix detected" || fail "eslint fix detected"
+grep -q "APP-001" "$P/docs/plans/_template.md" && ok "task prefix filled" || fail "task prefix filled"
+grep -q "demo-app" "$P/AGENTS.md" && ok "project name filled" || fail "project name filled"
+left=$(grep -rl '{{[A-Z_]*}}' "$P" --include='*.md' --include='*.env' --include='*.sh' || true)
+[ -z "$left" ] && ok "no placeholders left" || fail "placeholders left in: $left"
+command -v jq >/dev/null && { jq empty "$P/.claude/settings.json" && ok "settings.json is valid JSON" || fail "settings.json JSON"; }
+
+# Gate must not run real tools in tests.
+perl -pi -e "s/^GATE=.*/GATE='true'/; s/^GATE_FULL=.*/GATE_FULL='true'/; s/^LINT_FIX_CMD=.*/LINT_FIX_CMD=''/" "$P/.claude/harness.env"
+export CLAUDE_PROJECT_DIR="$P"
+H="$P/.claude/hooks"
+run_hook() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$2" | bash "$H/$1" >/dev/null 2>&1; echo $?; }
+write() { mkdir -p "$(dirname "$P/$1")"; cat > "$P/$1"; }
+
+echo "block-protected"
+expect ".env is blocked" 2 "$(run_hook block-protected.sh "$P/.env")"
+expect ".env.local is blocked" 2 "$(run_hook block-protected.sh "$P/.env.local")"
+expect ".env.example is allowed" 0 "$(run_hook block-protected.sh "$P/.env.example")"
+expect "source file is allowed" 0 "$(run_hook block-protected.sh "$P/src/lib/a.ts")"
+
+echo "post-write-checks"
+write src/lib/clean.ts <<'EOF'
+/** Adds two numbers. Does not round. */
+export const add = (a: number, b: number) => a + b
+EOF
+expect "clean file passes" 0 "$(run_hook post-write-checks.sh "$P/src/lib/clean.ts")"
+
+for i in $(seq 1 260); do echo "export const v$i = $i"; done | write src/lib/big.ts
+expect "file over 250 lines is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/big.ts")"
+for i in $(seq 1 300); do echo "export const v$i = $i"; done | write src/lib/big.test.ts
+expect "test file under 400 lines passes" 0 "$(run_hook post-write-checks.sh "$P/src/lib/big.test.ts")"
+for i in $(seq 1 300); do echo "export const v$i = $i"; done | write src/components/ui/button.tsx
+expect "components/ui is exempt from size" 0 "$(run_hook post-write-checks.sh "$P/src/components/ui/button.tsx")"
+
+echo 'console.error("failed for", user.email)' | write src/lib/pii.ts
+expect "personal data in logs is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/pii.ts")"
+echo 'console.error("failed for", user.id)' | write src/lib/nopii.ts
+expect "ids in logs pass" 0 "$(run_hook post-write-checks.sh "$P/src/lib/nopii.ts")"
+
+printf '"use client"\nconst k = process.env.STRIPE_SECRET_KEY\n' | write src/app/client.tsx
+expect "private env in client component is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/app/client.tsx")"
+printf '"use client"\nconst u = process.env.NEXT_PUBLIC_APP_URL\n' | write src/app/client-ok.tsx
+expect "public env in client component passes" 0 "$(run_hook post-write-checks.sh "$P/src/app/client-ok.tsx")"
+echo 'const k = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY' | write src/lib/pub.ts
+expect "secret-looking NEXT_PUBLIC_ name is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/pub.ts")"
+echo 'const k = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY' | write src/lib/anon.ts
+expect "publishable/anon keys pass" 0 "$(run_hook post-write-checks.sh "$P/src/lib/anon.ts")"
+echo 'const k = process.env.DATABASE_URL' | write src/lib/server.ts
+expect "private env on the server passes" 0 "$(run_hook post-write-checks.sh "$P/src/lib/server.ts")"
+
+echo 'export const Box = () => <div className="bg-red-500 p-4" />' | write src/app/box.tsx
+expect "Tailwind palette class is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/app/box.tsx")"
+echo 'export const Box = () => <div className="bg-primary text-muted-foreground" />' | write src/app/box-ok.tsx
+expect "semantic tokens pass" 0 "$(run_hook post-write-checks.sh "$P/src/app/box-ok.tsx")"
+
+echo 'console.log("debug")' | write src/lib/debug.ts
+expect "leftover console.log is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/debug.ts")"
+echo 'export const f = (x: any) => x' | write src/lib/anyx.ts
+expect "explicit any is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/anyx.ts")"
+printf '// @ts-ignore\nconst a = 1\n' | write src/lib/ign.ts
+expect "unexplained @ts-ignore is flagged" 2 "$(run_hook post-write-checks.sh "$P/src/lib/ign.ts")"
+printf '// eslint-disable-next-line no-await-in-loop -- sequential by design\nconst a = 1\n' | write src/lib/ign-ok.ts
+expect "suppression with a reason passes" 0 "$(run_hook post-write-checks.sh "$P/src/lib/ign-ok.ts")"
+echo 'const company = 1' | write src/lib/company.ts
+expect "words containing 'any' pass" 0 "$(run_hook post-write-checks.sh "$P/src/lib/company.ts")"
+
+echo "input without jq-friendly shape"
+expect "missing file_path is ignored" 0 "$(echo '{"tool_input":{}}' | bash "$H/post-write-checks.sh" >/dev/null 2>&1; echo $?)"
+
+echo "gate and diff"
+(cd "$P" && .claude/gate.sh >/dev/null 2>&1); expect "gate.sh runs GATE" 0 $?
+(cd "$P" && .claude/gate.sh --full >/dev/null 2>&1); expect "gate.sh --full runs" 0 $?
+(cd "$P" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init) >/dev/null 2>&1
+mkdir -p "$P/src/app/x"
+printf '"use server"\n/** Actions. */\nexport async function a() {}\n' > "$P/src/app/x/actions.ts"
+out=$(cd "$P" && .claude/check-diff.sh 2>&1); code=$?
+expect "check-diff passes on a clean change" 0 "$code"
+echo "$out" | grep -q "ENTRY_POINTS" && ok "check-diff lists Server Actions" || fail "check-diff lists Server Actions"
+echo "$out" | grep -q "FULL_GATE" && ok "check-diff asks for the full gate on app/ changes" || fail "check-diff FULL_GATE"
+echo 'console.log(user.email)' > "$P/src/lib/new.ts"
+(cd "$P" && .claude/check-diff.sh >/dev/null 2>&1); expect "check-diff fails on a dirty change" 1 $?
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = "0" ]
