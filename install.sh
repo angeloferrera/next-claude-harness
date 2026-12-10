@@ -117,7 +117,16 @@ export H_PROJECT_NAME="$NAME" H_PROJECT_DESCRIPTION="$DESCRIPTION" H_TASK_PREFIX
   H_PACKAGE_MANAGER="$PM" H_GATE="$GATE" H_GATE_FULL="$GATE_FULL" H_LINT_FIX_CMD="$LINT_FIX_CMD" \
   H_COMMANDS="$COMMANDS"
 
-render() { perl -pe 's/\{\{(\w+)\}\}/exists $ENV{"H_$1"} ? $ENV{"H_$1"} : $&/ge' "$1"; }
+# Fills placeholders and forces LF line endings (a Windows clone may have converted them to CRLF).
+render() { perl -pe 's/\r$//; s/\{\{(\w+)\}\}/exists $ENV{"H_$1"} ? $ENV{"H_$1"} : $&/ge' "$1"; }
+
+# ensure_gitattributes: keeps harness scripts LF in the project, so Windows checkouts stay runnable.
+ensure_gitattributes() {
+  local f="$TARGET/.gitattributes" line
+  for line in '.claude/**/*.sh text eol=lf' '.claude/harness.env text eol=lf'; do
+    grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"
+  done
+}
 
 # merge_env <new-rendered> <existing>: appends keys missing from the existing harness.env, with the
 # comment lines right above them. Existing values are never changed.
@@ -171,6 +180,7 @@ while IFS= read -r -d '' src; do
   fi
 done < <(find "$KIT_DIR/template" -type f ! -name '.DS_Store' -print0)
 find "$TARGET/.claude" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+ensure_gitattributes
 git -C "$KIT_DIR" rev-parse --short HEAD > "$TARGET/.claude/.harness-version" 2>/dev/null || true
 
 list() { [ "$#" -gt 0 ] && printf '  %s\n' "$@"; return 0; }

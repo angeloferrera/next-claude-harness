@@ -2,7 +2,9 @@
 # Shared helpers for hooks and scripts: config loading, hook input parsing, the checks themselves.
 # Each check prints its findings on stderr and returns 1 when it finds something.
 
-HARNESS_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}/.claude"
+CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR//\\//}"
+HARNESS_DIR="$CLAUDE_PROJECT_DIR/.claude"
 
 # Keys load_harness_env accepts. Anything else (PATH, IFS, NODE_OPTIONS, BASH_ENV…) is ignored.
 HARNESS_KEYS=' GATE GATE_FULL FULL_GATE_TRIGGERS CODE_EXTS TEST_PATTERNS LINT_FIX_CMD MAX_LINES
@@ -16,6 +18,7 @@ load_harness_env() {
   local line key value
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}  # tolerate CRLF checkouts on Windows
     [[ $line =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
     key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
     [[ $HARNESS_KEYS == *[[:space:]]"$key"[[:space:]]* ]] || continue
@@ -39,14 +42,17 @@ resolve_path() {
 }
 
 # Reads the hook JSON from stdin and prints tool_input.file_path (empty when absent).
+# Windows paths (C:\repo\src\a.ts) are normalized to forward slashes so every glob matches.
 hook_file_path() {
-  local input
+  local input path
   input=$(cat)
   if command -v jq >/dev/null 2>&1; then
-    printf '%s' "$input" | jq -r '.tool_input.file_path // empty'
+    path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
   else
-    printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+    path=$(printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    path=${path//\\\\/\\}
   fi
+  printf '%s' "${path//\\//}"
 }
 
 # matches_any <path> <glob|glob|...>: true when the path matches one of the globs.

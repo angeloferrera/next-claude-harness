@@ -9,6 +9,9 @@ Tailwind CSS · Zod · Vitest**. It works with pnpm, npm, yarn and bun.
 
 ## Getting started
 
+> **On Windows?** Install Git for Windows first and run every command below in **Git Bash**.
+> Details in [Windows](#windows).
+
 ### 1. Get the kit (once)
 
 ```bash
@@ -273,7 +276,35 @@ normal permission prompts, so do not blanket-allow write commands on `.claude/`.
 - Claude Code
 - A Next.js project with a `package.json`
 - bash, perl (preinstalled on macOS and most Linux distros), `jq` recommended
-- Windows: use WSL or Git Bash
+- Windows: **Git for Windows** (it provides Git Bash and perl) — see below
+
+### Windows
+
+Claude Code runs hook commands in **Git Bash** on Windows. Without Git for Windows it falls back to
+PowerShell, the `.sh` hooks cannot start, and every check (including the `.env` block) is silently
+off. So:
+
+1. Install **Git for Windows** (`winget install Git.Git`) and restart Claude Code. Git Bash includes
+   bash, perl and the Unix tools the hooks use.
+2. Optional but recommended: `winget install jqlang.jq` (the hooks fall back to `sed` without it;
+   i18n parity needs jq).
+3. Run the kit commands **in Git Bash**, not PowerShell or cmd:
+
+   ```bash
+   git clone https://github.com/angeloferrera/next-claude-harness ~/next-claude-harness
+   cd /c/path/to/your-next-app          # Windows paths look like /c/Users/... in Git Bash
+   ~/next-claude-harness/install.sh .   # or --update .
+   bash .claude/gate.sh
+   ```
+
+What the kit already handles for you:
+
+- Windows paths (`C:\project\src\a.ts`) are normalized, so file patterns and protections match.
+- Scripts and `harness.env` are written with LF line endings, and a `.gitattributes` keeps them LF
+  in your repo (a CRLF checkout would make bash fail). CRLF in `harness.env` is tolerated anyway.
+- `chmod` is not needed: hooks are invoked as `bash <script>`.
+
+WSL also works: install and run Claude Code inside WSL and treat it as Linux.
 
 ## Customizing
 
@@ -296,6 +327,7 @@ normal permission prompts, so do not blanket-allow write commands on `.claude/`.
 | Claude says it cannot edit `.env` | Intended. Put the variable name in `.env.example` and set the real value yourself. |
 | `lint-fix: LINT_FIX_CMD … is not a supported preset` | `LINT_FIX_CMD` must be exactly `<pnpm exec\|npx\|yarn\|bunx\|bun x> <eslint --fix\|biome check --write\|prettier --write>`, or empty to disable. |
 | A check is too strict for your project | Tune it in `.claude/harness.env` (limits, patterns) or set its flag to `0`. |
+| Windows: hooks never fire, or errors like `bash: not found` / `$'\r': command not found` | Install Git for Windows and restart Claude Code (without Git Bash, hooks run in PowerShell). For `\r` errors, the scripts were checked out with CRLF: rerun `install.sh --update .` from Git Bash, which rewrites them with LF. |
 | Hooks seem not to run | Check that `.claude/settings.json` contains the `hooks` block (it may be in `settings.json.harness-new` if you had one) and that the scripts are executable (`chmod +x .claude/*.sh .claude/hooks/*.sh`). Install `jq` if you can. |
 
 ## Development

@@ -61,14 +61,30 @@ expect ".env.example is allowed" 0 "$(run_hook block-protected.sh "$P/.env.examp
 expect "source file is allowed" 0 "$(run_hook block-protected.sh "$P/src/lib/a.ts")"
 expect ".ENV (upper case) is blocked" 2 "$(run_hook block-protected.sh "$P/.ENV")"
 expect ".Env.Local (mixed case) is blocked" 2 "$(run_hook block-protected.sh "$P/.Env.Local")"
-echo "SECRET=1" > "$P/.env"; ln -s "$P/.env" "$P/notes.txt"
-expect "symlink to .env is blocked" 2 "$(run_hook block-protected.sh "$P/notes.txt")"
-rm -f "$P/notes.txt" "$P/.env"
+case "$OSTYPE" in
+  msys*|cygwin*) ok "symlink test skipped on Windows (ln -s copies there)" ;;
+  *)
+    echo "SECRET=1" > "$P/.env"; ln -s "$P/.env" "$P/notes.txt"
+    expect "symlink to .env is blocked" 2 "$(run_hook block-protected.sh "$P/notes.txt")"
+    rm -f "$P/notes.txt" "$P/.env" ;;
+esac
 expect "hook scripts are protected" 2 "$(run_hook block-protected.sh "$P/.claude/hooks/lint-fix.sh")"
 expect "settings.json is protected" 2 "$(run_hook block-protected.sh "$P/.claude/settings.json")"
 expect "harness.env is protected" 2 "$(run_hook block-protected.sh "$P/.claude/harness.env")"
 expect "gate.sh is protected" 2 "$(run_hook block-protected.sh "$P/.claude/gate.sh")"
 expect "agents stay editable" 0 "$(run_hook block-protected.sh "$P/.claude/agents/builder.md")"
+
+echo "windows paths and line endings"
+win() { printf '{"tool_input":{"file_path":"%s"}}' "$2" | bash "$H/$1" >/dev/null 2>&1; echo $?; }
+expect "C:\\...\\.env is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.env')"
+expect "C:\\...\\.claude\\hooks\\x.sh is blocked" 2 "$(win block-protected.sh 'C:\\proj\\.claude\\hooks\\x.sh')"
+expect "C:\\...\\src\\a.ts is allowed" 0 "$(win block-protected.sh 'C:\\proj\\src\\a.ts')"
+cp "$P/.claude/harness.env" "$WORK/harness.env.lf"
+perl -pi -e 's/\n/\r\n/' "$P/.claude/harness.env"
+out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; printf '%s' \"\$MAX_LINES\"")
+[ "$out" = "250" ] && ok "CRLF harness.env is read correctly" || fail "CRLF harness.env read as '$out'"
+cp "$WORK/harness.env.lf" "$P/.claude/harness.env"
+grep -qxF '.claude/**/*.sh text eol=lf' "$P/.gitattributes" && ok ".gitattributes keeps scripts LF" || fail ".gitattributes not written"
 
 echo "config is data, not code"
 cp "$P/.claude/harness.env" "$WORK/harness.env.bak"
