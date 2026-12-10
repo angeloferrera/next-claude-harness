@@ -66,7 +66,13 @@ canonical_path() {
   p=$(printf '%s' "$p" | perl -pe 's{:[^/]*}{}g; s{([^/]+)}{ my $s = $1; $s =~ s/[. ]+$// unless $s =~ /^\.+$/; $s }ge')
   p="$drive$p"
   if command -v cygpath >/dev/null 2>&1; then
-    p=$(cygpath -m -l "$p" 2>/dev/null || printf '%s' "$p")
+    # cygpath expands short names only for paths that exist: expand the file if it exists,
+    # otherwise its folder (a new file's own name cannot be a short-name alias of anything).
+    if [ -e "$p" ]; then
+      p=$(cygpath -m -l "$p" 2>/dev/null || printf '%s' "$p")
+    elif [ -d "$(dirname "$p")" ]; then
+      p="$(cygpath -m -l "$(dirname "$p")" 2>/dev/null || dirname "$p")/$(basename "$p")"
+    fi
   fi
   printf '%s' "$p"
 }

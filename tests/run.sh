@@ -87,7 +87,10 @@ expect "C:\\...\\settings.json. is blocked" 2 "$(win block-protected.sh 'C:\\pro
 out=$(CLAUDE_PROJECT_DIR="$P" bash -c "OSTYPE=msys; . '$H/lib.sh'; check_protected 'C:/proj/.claude/SETTIN~1.JSO' 2>/dev/null; echo \$?")
 [ "$out" = "1" ] && ok "8.3 short name fails closed on Windows" || fail "8.3 short name not blocked"
 out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; canonical_path 'C:/a/../b/./c.ts'")
-[ "$out" = "C:/a/../b/./c.ts" ] && ok "'.' and '..' segments are preserved" || fail "dot segments altered: $out"
+case "$out" in
+  "C:/a/../b/./c.ts"|"C:/b/c.ts") ok "'.' and '..' segments are not mangled" ;;  # cygpath resolves them on Windows
+  *) fail "dot segments altered: $out" ;;
+esac
 cp "$P/.claude/harness.env" "$WORK/harness.env.lf"
 perl -pi -e 's/\n/\r\n/' "$P/.claude/harness.env"
 out=$(CLAUDE_PROJECT_DIR="$P" bash -c ". '$H/lib.sh'; printf '%s' \"\$MAX_LINES\"")
